@@ -37,7 +37,10 @@ ln -s ~/src/eli/bin/eli ~/.local/bin/eli             # any directory on your PAT
 eli
 ```
 
-The launcher compiles Eli on first use and again whenever the sources change.
+The launcher compiles Eli on first use and again <strong>whenever the sources change.</strong>
+<br><br>
+This makes it VERY convenient and easy to update whenever sources change.
+<br><br>
 Run the tests with `mix test` (and optionally `python3 test/pty/smoke.py`, which
 drives a real pseudo-terminal and needs `pip install pyte`).
 
