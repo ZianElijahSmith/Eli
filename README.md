@@ -1,18 +1,8 @@
 # Eli
 
 An IPython-style interactive shell for Elixir, written in Elixir. No dependencies.
+<img width="1190" height="405" alt="image" src="https://github.com/user-attachments/assets/d45e7db2-f192-40fa-9e23-69406d327f25" />
 
-```
-$ eli
-Eli 0.1.0 - Elixir 1.18.3 (OTP 27). %help for help, Ctrl-D to exit.
-In [1]: defmodule Greeter do
-   ...:   def hi(name), do: "hello, #{name}"
-   ...: end
-In [2]: files = !ls *.ex
-Out[2]: ["a.ex", "b.ex"]
-In [3]: Greeter.hi(hd(files))
-Out[3]: "hello, a.ex"
-```
 
 ## What you get
 
