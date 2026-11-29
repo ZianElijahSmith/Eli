@@ -33,6 +33,9 @@ Out[3]: "hello, a.ex"
 
 Needs Elixir 1.14+ (so OTP 25+) and a POSIX `sh` with `stty` and `tty`. Nothing else.
 
+<img width="1152" height="259" alt="image" src="https://github.com/user-attachments/assets/3a10bcea-14c6-4239-913c-c69a9b7be993" />
+
+
 ```sh
 # Debian (the extra erlang-* packages are what Mix.install/Hex need)
 sudo apt install elixir erlang-inets erlang-ssl erlang-public-key erlang-xmerl
