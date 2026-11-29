@@ -1,18 +1,8 @@
 # Eli
 
 An IPython-style interactive shell for Elixir, written in Elixir. No dependencies.
+<img width="1190" height="405" alt="image" src="https://github.com/user-attachments/assets/d45e7db2-f192-40fa-9e23-69406d327f25" />
 
-```
-$ eli
-Eli 0.1.0 - Elixir 1.18.3 (OTP 27). %help for help, Ctrl-D to exit.
-In [1]: defmodule Greeter do
-   ...:   def hi(name), do: "hello, #{name}"
-   ...: end
-In [2]: files = !ls *.ex
-Out[2]: ["a.ex", "b.ex"]
-In [3]: Greeter.hi(hd(files))
-Out[3]: "hello, a.ex"
-```
 
 ## What you get
 
@@ -33,6 +23,9 @@ Out[3]: "hello, a.ex"
 
 Needs Elixir 1.14+ (so OTP 25+) and a POSIX `sh` with `stty` and `tty`. Nothing else.
 
+<img width="1152" height="259" alt="image" src="https://github.com/user-attachments/assets/3a10bcea-14c6-4239-913c-c69a9b7be993" />
+
+
 ```sh
 # Debian (the extra erlang-* packages are what Mix.install/Hex need)
 sudo apt install elixir erlang-inets erlang-ssl erlang-public-key erlang-xmerl
@@ -44,7 +37,10 @@ ln -s ~/src/eli/bin/eli ~/.local/bin/eli             # any directory on your PAT
 eli
 ```
 
-The launcher compiles Eli on first use and again whenever the sources change.
+The launcher compiles Eli on first use and again <strong>whenever the sources change.</strong>
+<br><br>
+This makes it VERY convenient and easy to update whenever sources change.
+<br><br>
 Run the tests with `mix test` (and optionally `python3 test/pty/smoke.py`, which
 drives a real pseudo-terminal and needs `pip install pyte`).
 

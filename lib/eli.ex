@@ -3,6 +3,8 @@ defmodule Eli do
   Eli: an IPython-style interactive shell for Elixir, written in Elixir.
 
   Start it with the `bin/eli` launcher. See the README for the full feature list.
+
+  This is the core Eli program
   """
 
   @version "0.1.0"
