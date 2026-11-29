@@ -1,6 +1,3 @@
-#
-# okay okay okay, so I snuck some python in, sue me.
-
 import fcntl
 import os
 import pty
