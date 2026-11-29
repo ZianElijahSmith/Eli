@@ -1,0 +1,64 @@
+#!/bin/sh
+# Launcher for Eli. Plain POSIX sh: works with dash, bash, OpenBSD's ksh, ...
+#
+#   eli                     start a shell
+#   eli -d jason            ... with Hex packages installed first (Mix.install)
+#   eli -S mix [args]       start inside the current Mix project (like iex -S mix)
+#
+# It builds Eli on first use (and again when the sources change); no Hex access
+# is needed since Eli has no dependencies.
+
+# Resolve symlinks so `ln -s /path/to/eli/bin/eli ~/.local/bin/eli` works.
+self=$0
+while [ -h "$self" ]; do
+  dir=$(cd "$(dirname "$self")" && pwd)
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$dir/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+ebin=$root/_build/prod/lib/eli/ebin
+stamp=$root/_build/prod/.eli-built
+
+command -v elixir >/dev/null 2>&1 || {
+  echo "eli: elixir not found in PATH" >&2
+  exit 127
+}
+
+if [ ! -f "$stamp" ] || [ -n "$(find "$root/lib" "$root/mix.exs" -newer "$stamp" 2>/dev/null | head -n 1)" ]; then
+  echo "eli: building..." >&2
+  (cd "$root" && MIX_ENV=prod mix compile >&2) || exit 1
+  mkdir -p "$root/_build/prod" && : > "$stamp"
+fi
+
+# The BEAM starts child processes in a new session where /dev/tty is unavailable,
+# so tell Eli which terminal device we are on (`tty` is POSIX: /dev/pts/N, /dev/ttyp0, ...).
+ELI_TTY=$(tty 2>/dev/null)
+case $ELI_TTY in
+  /dev/*) export ELI_TTY ;;
+  *)
+    echo "eli: needs an interactive terminal" >&2
+    exit 1
+    ;;
+esac
+
+# Remember the terminal settings so a crash can never leave the terminal raw.
+saved=$(stty -g 2>/dev/null)
+
+if [ "$1" = "-S" ] && [ "$2" = "mix" ]; then
+  shift 2
+  # Mix (1.15+) prunes code paths that are not OTP, Elixir or project deps, so Eli's
+  # own beams are added after Mix has set the project up (-e runs after that).
+  ELI_EBIN=$ebin elixir --erl "-noinput +Bi" -S mix run "$@" \
+    -e 'Code.prepend_path(System.fetch_env!("ELI_EBIN")); Eli.main([])'
+else
+  ELI_EBIN=$ebin elixir --erl "-noinput +Bi" \
+    -e 'Code.prepend_path(System.fetch_env!("ELI_EBIN")); Eli.main(System.argv())' -- "$@"
+fi
+status=$?
+
+[ -n "$saved" ] && stty "$saved" 2>/dev/null
+printf '\033[?2004l'
+exit $status
