@@ -31,6 +31,7 @@ you are typing instead of in the middle of it.
 ## Install
 
 Needs Elixir 1.14+ (so OTP 25+) and a POSIX `sh` with `stty` and `tty`. Nothing else.
+The /bin should be executable, but if it isn't, just use `chmod +x`.
 
 <img width="1152" height="259" alt="image" src="https://github.com/user-attachments/assets/3a10bcea-14c6-4239-913c-c69a9b7be993" />
 
@@ -186,3 +187,7 @@ after each read).
   the editor, which prints it above the input. The default Logger handler writes
   through it too.
 * SIGWINCH (terminal resized) redraws the input; SIGHUP (terminal closed) ends the VM.
+
+
+## Feedback
+I welcome feedback from Elixir Developers, am grateful to Claude with Anthropic for helping me with this project, and welcome contributions made by hand.
