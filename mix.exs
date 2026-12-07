@@ -4,7 +4,7 @@ defmodule Eli.MixProject do
   def project do
     [
       app: :eli,
-      version: "0.1.0",
+      version: "0.2.0",
       elixir: "~> 1.14",
       start_permanent: false,
       deps: [],

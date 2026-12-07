@@ -10,7 +10,9 @@ defmodule Eli.Command do
   A trailing `;` runs code without printing the result (like IPython).
   """
 
-  alias Eli.{Evaluator, Results, Runner, Settings, Shell, Style}
+  alias Eli.{Evaluator, Highlighter, Results, Runner, Settings, Shell, Style, Terminal, Timeit, Width}
+
+  @magics ~w(cd edit exit help history load pwd quit reset run settings time timeit who whos)
 
   @help """
   Eli - an IPython-style shell for Elixir
@@ -19,21 +21,37 @@ defmodule Eli.Command do
     !cmd               run a shell command (attached to the terminal)
     x = !cmd           capture the output lines of a command in x
     !echo \#{x}         Elixir interpolation works inside shell commands
-    %cd DIR  %pwd  %time EXPR  %who  %reset  %settings  %help  %exit
+    %cd DIR (- = back) %pwd   %who   %whos   %reset   %settings   %help   %exit
+    %time EXPR         run once and show how long it took
+    %timeit EXPR       run many times and show the time per run
+    %history [N]       this session's inputs (%history -g TEXT searches all history)
+    %run FILE          run a file in this session (its variables stay)
+    %load FILE         put a file's code in the next prompt
+    %edit [N | FILE]   edit the last input (or input N) in $EDITOR, then it is in the
+                       next prompt; %edit FILE edits a file and runs it
 
-    h Enum.map         documentation; every IEx helper works (h i t b exports c r ...)
-    ans()  out(3)      last result / result of input 3 (the number in Out[3])
+    h Enum.map         documentation; every IEx helper works (h i t b exports c r flush ...)
+    v()  v(3)  v(-2)   last result / result of input 3 (Out[3]) / the one before the last
     sh("ls")           run a command and get its output as a list of lines
     Mix.install([...]) use Hex packages (once per session; or start with eli -d NAME)
 
   Keys
     Enter              run if the code is complete, otherwise start a new line
     Alt-Enter, Ctrl-J  always start a new line
+    Tab                complete names, Module.functions, map keys and files (indent at line start)
     Up / Down          walk through the lines of multi-line input, then history
                        (text typed before pressing Up filters history by prefix)
-    Ctrl-A/E, Home/End line start / end        Ctrl-Left/Right  word left / right
-    Ctrl-K / Ctrl-U    delete to end / start of line        Ctrl-W  delete word
+    Ctrl-R             search history (Ctrl-R again: older, Ctrl-S: newer, Enter: keep, Esc: cancel)
+    Ctrl-A/E, Home/End line start / end       Ctrl-Left/Right, Alt-B/F  word left / right
+    Ctrl-K / Ctrl-U    delete to end / start of line
+    Ctrl-W / Alt-D     delete word before / after the cursor (also Alt-Backspace / Ctrl-Delete)
+    Ctrl-Y             put back what was deleted              Ctrl-_  undo
     Ctrl-L  clear screen     Ctrl-C  discard input     Ctrl-D  exit (on empty input)
+
+  Code runs in one long-lived process, so self(), the process dictionary, flush() and
+  processes started with start_link carry over between inputs. Ctrl-C stops running code
+  (a new evaluator process takes over; variables are kept).
+  Input that starts with one space is not saved in the history.
 
   Settings are plain variables (see %settings): eli_colors, eli_color, eli_prompt,
   eli_out_prompt, eli_history_size, eli_inspect. Put them in ~/.config/eli/init.exs
@@ -49,12 +67,15 @@ defmodule Eli.Command do
           | {:capture, String.t(), String.t()}
           | {:magic, String.t(), String.t()}
 
+  @doc "Names of the magic commands."
+  def magics, do: @magics
+
   @spec parse(String.t()) :: parsed
   def parse(text) do
     t = String.trim(text)
 
     cond do
-      t in ["exit", "quit"] ->
+      t in ["exit", "quit", "exit()", "quit()"] ->
         {:magic, "exit", ""}
 
       m = Regex.run(~r/\A([a-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(!.*)\z/s, t) ->
@@ -97,11 +118,11 @@ defmodule Eli.Command do
   """
   def execute(code, s, st) do
     n = s.count + 1
-    s = %{s | count: n}
+    s = %{s | count: n, inputs: Map.put(s.inputs, n, code)}
 
     case parse(code) do
       {:magic, name, arg} -> magic(name, arg, n, s, st)
-      {:shell, cmd} -> shell(cmd, s, st)
+      {:shell, cmd} -> shell(cmd, n, s, st)
       {:capture, var, cmd} -> capture(var, cmd, n, s, st)
       :code -> run_code(code, n, s, st, false)
     end
@@ -111,27 +132,21 @@ defmodule Eli.Command do
 
   defp run_code(code, n, s, st, time?) do
     {quiet?, code} = strip_semicolon(code)
-
-    {us, outcome} =
-      :timer.tc(fn -> Runner.run(fn -> Evaluator.eval(code, s.binding, s.env) end, s.tty) end)
+    eval = fn -> Evaluator.eval(code, s.binding, s.env, file: "In[#{n}]") end
+    {us, outcome} = :timer.tc(fn -> Runner.run(eval) end)
 
     s =
       case outcome do
         {:ok, {:ok, value, binding, env}} ->
-          Results.put(n, value)
-          unless quiet? or value == @dont_display, do: print_out(n, value, st)
+          if value != @dont_display do
+            Results.put(n, value)
+            unless quiet?, do: print_out(n, value, st)
+          end
+
           %{s | binding: binding, env: env}
 
-        {:ok, {:error, message}} ->
-          print_error(message, st)
-          s
-
-        :interrupted ->
-          print_error("KeyboardInterrupt", st)
-          s
-
-        {:crashed, reason} ->
-          print_error("** (EXIT) " <> Exception.format_exit(reason), st)
+        failure ->
+          report(failure, st)
           s
       end
 
@@ -147,10 +162,40 @@ defmodule Eli.Command do
       else: {false, code}
   end
 
+  # Like IPython: a result that doesn't fit on the rest of the Out[n] line starts
+  # on the next line, so all of its lines line up and use the whole width.
   defp print_out(n, value, st) do
     prompt = Settings.expand_prompt(st.out_prompt, n)
-    IO.puts([Style.paint(prompt, st.ansi[:prompt_out]), Evaluator.inspect_value(value, st)])
+    cols = Terminal.columns()
+    pw = Width.of(prompt)
+    inline = Evaluator.inspect_value(value, st, max(cols - pw, 20))
+
+    text =
+      if pw > 0 and String.contains?(inline, "\n"),
+        do: ["\n", Evaluator.inspect_value(value, st, cols)],
+        else: inline
+
+    IO.puts([Style.paint(prompt, st.ansi[:prompt_out]), text])
   end
+
+  # Prints what went wrong in a `Runner.run/1` outcome.
+  defp report({:ok, {:error, message}}, st), do: print_error(message, st)
+  defp report(:interrupted, st), do: print_error("KeyboardInterrupt", st)
+  defp report({:crashed, pid, reason}, st), do: print_error(crash_message(pid, reason), st)
+  defp report(other, st), do: print_error(inspect(other), st)
+
+  @doc false
+  # The evaluator died (a process linked to it crashed, or it was killed). The
+  # variables are kept by the shell; a new evaluator starts with the next input.
+  def crash_message(pid, reason),
+    do: "** (EXIT from #{inspect(pid)}) evaluator process exited: " <> exit_reason(reason)
+
+  defp exit_reason({exception, stack}) when is_exception(exception) and is_list(stack) do
+    "an exception was raised:\n    " <>
+      (:error |> Exception.format(exception, stack) |> String.trim_trailing() |> String.replace("\n", "\n    "))
+  end
+
+  defp exit_reason(reason), do: Exception.format_exit(reason)
 
   defp print_error(message, st),
     do: IO.puts(Style.paint(String.trim_trailing(message), st.ansi[:error]))
@@ -163,14 +208,16 @@ defmodule Eli.Command do
 
   # -- shell -------------------------------------------------------------------
 
-  defp shell(cmd, s, st) do
-    with {:ok, cmd} <- interpolate(cmd, s) do
-      case Regex.run(~r/\Acd(?:\s+(.*))?\z/s, cmd) do
-        [_ | arg] -> change_dir(List.first(arg) || "", st)
-        nil -> run_shell(cmd, st)
-      end
-    else
-      {:error, message} -> print_error(message, st)
+  defp shell(cmd, n, s, st) do
+    case interpolate(cmd, n, s) do
+      {:ok, cmd} ->
+        case Shell.plain_cd(cmd) do
+          {:cd, dir} -> change_dir(dir, st)
+          :no -> run_shell(cmd, st)
+        end
+
+      {:error, message} ->
+        print_error(message, st)
     end
 
     {:cont, s}
@@ -185,16 +232,12 @@ defmodule Eli.Command do
   end
 
   defp capture(var, cmd, n, s, st) do
-    with {:ok, cmd} <- interpolate(cmd, s),
-         {:ok, {:ok, lines, _status}} <- run_capture(cmd, s) do
+    with {:ok, cmd} <- interpolate(cmd, n, s),
+         {:ok, {:ok, lines, _status}} <- Runner.run(fn -> Shell.capture(cmd) end) do
       Results.put(n, lines)
       print_out(n, lines, st)
       {:cont, %{s | binding: Keyword.put(s.binding, String.to_atom(var), lines)}}
     else
-      :interrupted ->
-        print_error("KeyboardInterrupt", st)
-        {:cont, s}
-
       {:error, message} ->
         print_error(message, st)
         {:cont, s}
@@ -202,25 +245,25 @@ defmodule Eli.Command do
       {:ok, {:error, message}} ->
         print_error(message, st)
         {:cont, s}
+
+      failure ->
+        report(failure, st)
+        {:cont, s}
     end
   end
 
-  defp run_capture(cmd, s) do
-    case Runner.run(fn -> Shell.capture(cmd) end, s.tty) do
-      :interrupted -> :interrupted
-      {:crashed, reason} -> {:error, Exception.format_exit(reason)}
-      ok -> ok
-    end
-  end
-
-  # Elixir interpolation inside shell commands: !echo #{name}
-  defp interpolate(cmd, s) do
+  # Elixir interpolation inside shell commands: !echo #{name}. Evaluated by the
+  # evaluator, like any code (so Ctrl-C works).
+  defp interpolate(cmd, n, s) do
     if String.contains?(cmd, "\#{") do
       body = cmd |> String.replace("\\", "\\\\") |> String.replace("\"\"\"", "\\\"\\\"\\\"")
+      code = "\"\"\"\n" <> body <> "\n\"\"\""
 
-      case Evaluator.eval("\"\"\"\n" <> body <> "\n\"\"\"", s.binding, s.env) do
-        {:ok, value, _, _} -> {:ok, String.replace_suffix(value, "\n", "")}
-        {:error, message} -> {:error, message}
+      case Runner.run(fn -> Evaluator.eval(code, s.binding, s.env, file: "In[#{n}]") end) do
+        {:ok, {:ok, value, _, _}} -> {:ok, String.replace_suffix(value, "\n", "")}
+        {:ok, {:error, message}} -> {:error, message}
+        :interrupted -> {:error, "KeyboardInterrupt"}
+        {:crashed, pid, reason} -> {:error, crash_message(pid, reason)}
       end
     else
       {:ok, cmd}
@@ -239,7 +282,7 @@ defmodule Eli.Command do
   defp magic(name, _arg, _n, s, _st) when name in ["exit", "quit"], do: {:halt, s}
 
   defp magic("cd", arg, _n, s, st) do
-    change_dir(arg, st)
+    change_dir(unquote_arg(arg), st)
     {:cont, s}
   end
 
@@ -248,34 +291,130 @@ defmodule Eli.Command do
     {:cont, s}
   end
 
-  defp magic("time", "", _n, s, st) do
-    print_error("usage: %time EXPRESSION", st)
+  defp magic(name, "", _n, s, st) when name in ["time", "timeit", "run", "load"] do
+    what = if name in ["run", "load"], do: "FILE", else: "EXPRESSION"
+    print_error("usage: %#{name} #{what}", st)
     {:cont, s}
   end
 
   defp magic("time", expr, n, s, st), do: run_code(expr, n, s, st, true)
 
-  defp magic("who", _arg, _n, s, _st) do
-    names =
-      s.binding
-      |> Keyword.keys()
-      |> Enum.map(&Atom.to_string/1)
-      |> Enum.reject(&String.starts_with?(&1, "eli_"))
-      |> Enum.sort()
+  defp magic("timeit", expr, n, s, st) do
+    {_quiet?, expr} = strip_semicolon(expr)
+    code = "fn ->\n" <> expr <> "\nend"
 
+    measure = fn ->
+      case Evaluator.eval(code, s.binding, s.env, file: "In[#{n}]") do
+        {:ok, fun, _, _} -> Timeit.run(fun)
+        {:error, message} -> {:error, message}
+      end
+    end
+
+    case Runner.run(measure) do
+      {:ok, {:ok, result}} -> info(Timeit.report(result), st)
+      {:ok, {:error, message}} -> print_error(message, st)
+      failure -> report(failure, st)
+    end
+
+    {:cont, s}
+  end
+
+  defp magic("who", _arg, _n, s, _st) do
+    names = for {name, _} <- user_variables(s.binding), do: name
     IO.puts(if names == [], do: "Interactive namespace is empty.", else: Enum.join(names, "  "))
     {:cont, s}
   end
 
+  defp magic("whos", _arg, _n, s, st) do
+    case user_variables(s.binding) do
+      [] -> IO.puts("Interactive namespace is empty.")
+      vars -> print_whos(vars, st)
+    end
+
+    {:cont, s}
+  end
+
   defp magic("reset", _arg, _n, s, st) do
-    keep = Enum.filter(s.binding, fn {k, _} -> String.starts_with?(Atom.to_string(k), "eli_") end)
+    keep = Enum.filter(s.binding, fn {k, _} -> setting?(k) end)
     Results.clear()
-    info("Variables cleared (settings kept).", st)
+    Runner.restart()
+    info("Variables cleared and a new evaluator process started (settings kept).", st)
     {:cont, %{s | binding: keep, env: Evaluator.new_env()}}
   end
 
+  defp magic("history", arg, n, s, st) do
+    case String.split(arg) do
+      [] ->
+        print_inputs(Enum.reject(s.inputs, fn {k, _} -> k == n end), st)
+
+      ["-g" | words] when words != [] ->
+        text = Enum.join(words, " ")
+
+        s.history
+        |> Enum.filter(&String.contains?(&1, text))
+        |> Enum.take(50)
+        |> Enum.reverse()
+        |> Enum.each(&print_entry("", &1, st))
+
+      [count] ->
+        case Integer.parse(count) do
+          {k, ""} when k > 0 ->
+            s.inputs |> Enum.reject(fn {i, _} -> i == n end) |> Enum.sort() |> Enum.take(-k) |> print_inputs(st)
+
+          _ ->
+            print_error("usage: %history [N] or %history -g TEXT", st)
+        end
+
+      _ ->
+        print_error("usage: %history [N] or %history -g TEXT", st)
+    end
+
+    {:cont, s}
+  end
+
+  defp magic("run", arg, _n, s, st), do: run_file(Path.expand(unquote_arg(arg)), s, st)
+
+  defp magic("load", arg, _n, s, st) do
+    path = Path.expand(unquote_arg(arg))
+
+    case File.read(path) do
+      {:ok, code} -> Process.put(:eli_prefill, String.trim_trailing(code))
+      {:error, reason} -> print_error("%load: #{path}: #{:file.format_error(reason)}", st)
+    end
+
+    {:cont, s}
+  end
+
+  defp magic("edit", "", n, s, st), do: edit_text(last_code_input(s, n), s, st)
+
+  defp magic("edit", arg, _n, s, st) do
+    case Integer.parse(arg) do
+      {k, ""} ->
+        case Map.fetch(s.inputs, k) do
+          {:ok, text} ->
+            edit_text(text, s, st)
+
+          :error ->
+            print_error("%edit: there is no input #{k} in this session", st)
+            {:cont, s}
+        end
+
+      _not_a_number ->
+        path = Path.expand(unquote_arg(arg))
+
+        case open_editor(path) do
+          :ok ->
+            if File.exists?(path), do: run_file(path, s, st), else: {:cont, s}
+
+          {:error, message} ->
+            print_error(message, st)
+            {:cont, s}
+        end
+    end
+  end
+
   defp magic("settings", _arg, _n, s, st) do
-    for {key, value} <- s.binding, String.starts_with?(Atom.to_string(key), "eli_") do
+    for {key, value} <- s.binding, setting?(key) do
       IO.puts("#{key} = #{inspect(value, pretty: true, width: 78)}")
     end
 
@@ -299,7 +438,182 @@ defmodule Eli.Command do
   end
 
   defp magic(other, _arg, _n, s, st) do
-    print_error("unknown magic %#{other} (try %help)", st)
+    closest = Enum.max_by(@magics, &String.jaro_distance(&1, other))
+
+    hint =
+      if String.jaro_distance(closest, other) > 0.8,
+        do: "did you mean %#{closest}?",
+        else: "try %help"
+
+    print_error("unknown magic %#{other} (#{hint})", st)
     {:cont, s}
   end
+
+  # -- helpers for the magics ------------------------------------------------------
+
+  defp setting?(name), do: name |> Atom.to_string() |> String.starts_with?("eli_")
+
+  defp user_variables(binding) do
+    binding
+    |> Enum.reject(fn {k, _} -> setting?(k) end)
+    |> Enum.map(fn {k, v} -> {Atom.to_string(k), v} end)
+    |> Enum.sort()
+  end
+
+  defp unquote_arg(arg) do
+    case Regex.run(~r/\A(["'])(.*)\1\z/s, String.trim(arg)) do
+      [_, _, inner] -> inner
+      nil -> String.trim(arg)
+    end
+  end
+
+  defp run_file(path, s, st) do
+    with {:ok, code} <- File.read(path),
+         {:ok, {:ok, _value, binding, env}} <-
+           Runner.run(fn -> Evaluator.eval(code, s.binding, s.env, file: path) end) do
+      {:cont, %{s | binding: binding, env: env}}
+    else
+      {:error, reason} when is_atom(reason) ->
+        print_error("#{path}: #{:file.format_error(reason)}", st)
+        {:cont, s}
+
+      failure ->
+        report(failure, st)
+        {:cont, s}
+    end
+  end
+
+  # The newest input of this session that was Elixir code (not a magic or shell command).
+  defp last_code_input(s, n) do
+    case Enum.filter(s.inputs, fn {k, text} -> k < n and parse(text) == :code end) do
+      [] -> ""
+      inputs -> inputs |> Enum.max_by(&elem(&1, 0)) |> elem(1)
+    end
+  end
+
+  # Edits `text` in $EDITOR; the result goes into the next prompt.
+  defp edit_text(text, s, st) do
+    case private_tmp_dir(5) do
+      {:ok, dir} ->
+        path = Path.join(dir, "edit.exs")
+
+        try do
+          File.write!(path, text <> "\n")
+
+          case open_editor(path) do
+            :ok -> Process.put(:eli_prefill, path |> File.read!() |> String.trim_trailing())
+            {:error, message} -> print_error(message, st)
+          end
+        after
+          File.rm_rf(dir)
+        end
+
+      :error ->
+        print_error("%edit: cannot create a temporary directory in #{System.tmp_dir!()}", st)
+    end
+
+    {:cont, s}
+  end
+
+  # A new directory only we can read. mkdir fails if the name exists (even as a
+  # planted symlink), so nobody else can see or redirect what is written there.
+  defp private_tmp_dir(0), do: :error
+
+  defp private_tmp_dir(tries) do
+    name = "eli-#{System.unique_integer([:positive])}-#{:rand.uniform(1_000_000_000)}"
+    dir = Path.join(System.tmp_dir!(), name)
+
+    case File.mkdir(dir) do
+      :ok ->
+        File.chmod!(dir, 0o700)
+        {:ok, dir}
+
+      {:error, _} ->
+        private_tmp_dir(tries - 1)
+    end
+  end
+
+  defp open_editor(path) do
+    editor =
+      Enum.find([System.get_env("VISUAL"), System.get_env("EDITOR")], &(&1 not in [nil, ""])) ||
+        "vi"
+
+    case Shell.run(editor <> " " <> Shell.shell_quote(path)) do
+      {:ok, 0} -> :ok
+      {:ok, status} -> {:error, "#{editor} exited with status #{status}; nothing changed"}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  defp print_inputs(inputs, st) do
+    inputs = Enum.sort(inputs)
+    width = Enum.reduce(inputs, 1, fn {k, _}, w -> max(w, byte_size(Integer.to_string(k))) end)
+    for {k, text} <- inputs, do: print_entry(String.pad_leading(Integer.to_string(k), width) <> ": ", text, st)
+    :ok
+  end
+
+  # One history entry, highlighted, continuation lines lined up under the first.
+  defp print_entry(label, text, st) do
+    lines = if st.color?, do: Highlighter.render_lines(text, st.ansi), else: String.split(text, "\n")
+    indent = String.duplicate(" ", Width.of(label) + 2)
+
+    lines
+    |> Enum.with_index()
+    |> Enum.each(fn
+      {line, 0} -> IO.puts(["  ", Style.paint(label, st.ansi[:info]), line])
+      {line, _} -> IO.puts([indent, line])
+    end)
+  end
+
+  defp print_whos(vars, st) do
+    rows = for {name, value} <- vars, do: {name, type_name(value), value}
+    nw = rows |> Enum.map(&Width.of(elem(&1, 0))) |> Enum.max() |> max(8)
+    tw = rows |> Enum.map(&Width.of(elem(&1, 1))) |> Enum.max() |> max(4)
+    room = max(Terminal.columns() - 1 - nw - tw - 4, 10)
+    pad = fn text, w -> text <> String.duplicate(" ", max(w - Width.of(text), 0)) end
+
+    IO.puts(Style.paint(pad.("Variable", nw) <> "  " <> pad.("Type", tw) <> "  Value", st.ansi[:info]))
+
+    for {name, type, value} <- rows do
+      text = inspect(value, limit: 10, printable_limit: 200, width: :infinity, pretty: false)
+      short = Width.truncate(text, room)
+      short = if short == text, do: text, else: Width.truncate(text, room - 3) <> "..."
+      IO.puts(pad.(name, nw) <> "  " <> pad.(type, tw) <> "  " <> short)
+    end
+
+    :ok
+  end
+
+  defp type_name(v) when is_integer(v), do: "integer"
+  defp type_name(v) when is_float(v), do: "float"
+  defp type_name(v) when is_boolean(v), do: "boolean"
+  defp type_name(nil), do: "nil"
+  defp type_name(v) when is_atom(v), do: "atom"
+
+  defp type_name(v) when is_binary(v) do
+    if String.printable?(v),
+      do: "string (#{String.length(v)})",
+      else: "binary (#{byte_size(v)} bytes)"
+  end
+
+  defp type_name(v) when is_bitstring(v), do: "bitstring"
+
+  defp type_name(v) when is_list(v) do
+    case list_length(v, 0) do
+      {:ok, n} -> "list (#{n})"
+      :improper -> "improper list"
+    end
+  end
+
+  defp type_name(%{__struct__: mod}) when is_atom(mod), do: "%" <> inspect(mod) <> "{}"
+  defp type_name(v) when is_map(v), do: "map (#{map_size(v)})"
+  defp type_name(v) when is_tuple(v), do: "tuple (#{tuple_size(v)})"
+  defp type_name(v) when is_function(v), do: "function/#{:erlang.fun_info(v)[:arity]}"
+  defp type_name(v) when is_pid(v), do: "pid"
+  defp type_name(v) when is_port(v), do: "port"
+  defp type_name(v) when is_reference(v), do: "reference"
+
+  defp list_length([], n), do: {:ok, n}
+  defp list_length([_ | rest], n), do: list_length(rest, n + 1)
+  defp list_length(_tail, _n), do: :improper
 end

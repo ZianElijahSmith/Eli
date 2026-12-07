@@ -51,10 +51,10 @@ if [ "$1" = "-S" ] && [ "$2" = "mix" ]; then
   shift 2
   # Mix (1.15+) prunes code paths that are not OTP, Elixir or project deps, so Eli's
   # own beams are added after Mix has set the project up (-e runs after that).
-  ELI_EBIN=$ebin elixir --erl "-noinput +Bi" -S mix run "$@" \
+  ELI_EBIN=$ebin elixir --erl "-noinput +Bi +sbwtdio none" -S mix run "$@" \
     -e 'Code.prepend_path(System.fetch_env!("ELI_EBIN")); Eli.main([])'
 else
-  ELI_EBIN=$ebin elixir --erl "-noinput +Bi" \
+  ELI_EBIN=$ebin elixir --erl "-noinput +Bi +sbwtdio none" \
     -e 'Code.prepend_path(System.fetch_env!("ELI_EBIN")); Eli.main(System.argv())' -- "$@"
 fi
 status=$?

@@ -1,7 +1,7 @@
 defmodule Eli.Helpers do
   @moduledoc """
   Functions imported into every Eli session (next to `IEx.Helpers`: `h/1`, `i/1`,
-  `t/1`, `exports/1`, `c/1`, `r/1`, `pwd/0`, `cd/1`, `ls/0`, ...).
+  `t/1`, `exports/1`, `c/1`, `r/1`, `pwd/0`, `cd/1`, `ls/0`, `flush/0`, ...).
   """
 
   @doc "The value of the last expression (Elixir's `_` can't be assigned, so this stands in for it)."
@@ -14,6 +14,21 @@ defmodule Eli.Helpers do
       :error -> raise ArgumentError, "no result stored for input #{n}"
     end
   end
+
+  @doc """
+  A result of an earlier input, like IEx's `v/1`: `v()` is the last result,
+  `v(3)` the result of input 3 (`Out[3]`) and `v(-2)` the one before the last.
+  """
+  def v(n \\ -1)
+
+  def v(n) when is_integer(n) and n < 0 do
+    case Eli.Results.nth_last(-n) do
+      {:ok, value} -> value
+      :error -> raise ArgumentError, "no result #{n}: only the last 100 results are kept"
+    end
+  end
+
+  def v(n) when is_integer(n), do: out(n)
 
   @doc "Runs a shell command and returns its output as a list of lines."
   def sh(cmd) when is_binary(cmd) do

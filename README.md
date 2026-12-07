@@ -12,12 +12,21 @@ An IPython-style interactive shell for Elixir, written in Elixir. No dependencie
 | arrow-key history, multi-line aware | Up/Down walk the lines of a multi-line input first, then history; typing `Enum.` then Up searches history by prefix; history is saved |
 | multi-line cells | Enter runs complete code and otherwise starts an auto-indented line; typing `end` dedents; bracketed paste works |
 | `!ls`, `x = !ls` | same, plus `#{elixir}` interpolation: `!echo #{name}` |
-| `%time`, `%cd`, `%who`, `%reset` | same (`%help` lists them) |
-| `Out[n]`, `_` | `Out[n]` prompts, `ans()` and `out(n)` (`_` can't be assigned in Elixir) |
+| Tab completion | modules, `Module.function`, Erlang `:modules`, variables, map keys (`user.na`), magics, file names (in strings, `!commands` and `%cd`/`%run`/...), programs after `!` |
+| Ctrl-R history search | same: Ctrl-R again for older matches, Ctrl-S for newer |
+| `%time`, `%timeit`, `%cd`, `%who`, `%whos`, `%reset`, `%history`, `%run`, `%load`, `%edit` | same (`%help` lists them); `%cd -` goes back |
+| `Out[n]`, `_` | `Out[n]` prompts, `v()`, `v(n)`, `v(-2)`, `ans()` and `out(n)` (`_` can't be assigned in Elixir) |
+| a long result starts on its own line | same, so its lines line up |
 | trailing `;` hides the result | same |
-| `obj?` | `h Enum.map`: all of the IEx helpers (`h i t b exports c r ...`) are imported |
+| ` code` (leading space) | not saved in the history, like bash's `ignorespace` |
+| `obj?` | `h Enum.map`: all of the IEx helpers (`h i t b exports c r flush ...`) are imported |
 | KeyboardInterrupt | Ctrl-C stops a running evaluation and keeps your variables |
-| `input()` | `IO.gets/1`, `IO.read/1` work |
+| `input()` | `IO.gets/1`, `IO.read/1`, `:io.read/1` work; `:io.columns/0` knows the terminal width |
+
+Like IEx, all input runs in one long-lived process: `self()`, the process dictionary,
+messages (`flush()`) and processes started with `start_link` carry over between
+inputs. Output from other processes, and log messages, are printed above the line
+you are typing instead of in the middle of it.
 
 ## Install
 
@@ -41,8 +50,9 @@ The launcher compiles Eli on first use and again <strong>whenever the sources ch
 <br><br>
 This makes it VERY convenient and easy to update whenever sources change.
 <br><br>
-Run the tests with `mix test` (and optionally `python3 test/pty/smoke.py`, which
-drives a real pseudo-terminal and needs `pip install pyte`).
+Run the tests with `mix test` (and optionally `python3 test/pty/smoke.py` and
+`python3 test/pty/features.py`, which drive a real pseudo-terminal and need
+`pip install pyte`).
 
 ## Using libraries
 
@@ -91,19 +101,44 @@ shows the current values and reports invalid entries.
 |---|---|
 | Enter | run if complete, else new line |
 | Alt-Enter, Ctrl-J | always new line |
-| Up / Down | move through lines of the input, then through history |
+| Tab | complete (a second Tab lists the choices); at the start of a line it indents |
+| Up / Down | move through lines of the input, then through history (text before the cursor filters by prefix) |
 | PgUp / PgDn | previous / next history entry (skipping the lines of an entry) |
+| Ctrl-R | search history; Ctrl-R again: older match, Ctrl-S: newer, Enter: keep for editing, Esc or Ctrl-G: cancel |
 | Ctrl-A / Ctrl-E, Home / End | start / end of line |
 | Ctrl-Left / Ctrl-Right, Alt-B / Alt-F | word left / right |
-| Ctrl-K, Ctrl-U, Ctrl-W | delete to end of line / to start of line / word |
+| Ctrl-K, Ctrl-U | delete to end of line / to start of line |
+| Ctrl-W, Alt-Backspace | delete the word before the cursor |
+| Alt-D, Ctrl-Delete | delete the word after the cursor |
+| Ctrl-Y | put back the last deleted text (consecutive deletes are joined) |
+| Ctrl-_ | undo |
 | Ctrl-L | clear screen |
 | Ctrl-C | discard the input (or interrupt a running evaluation) |
-| Ctrl-D | exit (on empty input) |
+| Ctrl-D | exit (on empty input); `exit`, `exit()`, `quit` and `%exit` work too |
+
+## Magic commands
+
+| command | what it does |
+|---|---|
+| `%cd DIR`, `%cd -`, `%pwd` | change the session's directory (`-`: the previous one) / show it |
+| `%time EXPR` | run once, then show the wall time |
+| `%timeit EXPR` | run many times: `932 ns ± 92.2 ns per loop (mean ± std. dev. of 6 runs, 500,000 loops each)` |
+| `%who`, `%whos` | your variables / a table with their types and values |
+| `%reset` | forget variables and results, start a new evaluator process (settings are kept) |
+| `%history`, `%history N`, `%history -g TEXT` | this session's inputs / the last N / search the whole saved history |
+| `%run FILE` | run a file in the session; its variables stay |
+| `%load FILE` | put a file's code in the next prompt, to edit before running |
+| `%edit`, `%edit N`, `%edit FILE` | edit the last input (or input N) in `$VISUAL`/`$EDITOR` and put it in the next prompt; with a file name, edit the file and run it |
+| `%settings`, `%help`, `%exit` | |
+
+Errors name the input they came from (`In[3]:1: (file)`), like IPython's cells.
 
 ## Shell commands
 
 * `!cmd` runs `cmd` with `sh -c` attached to your terminal, so `less`, `vim`, `top`,
-  `ssh` work. `cd` is special-cased so it changes the directory of the session.
+  `ssh` work. A plain `!cd DIR` (or `!cd -`) changes the directory of the session;
+  anything more, like `!cd /tmp && make`, runs in a shell of its own and leaves the
+  session where it was.
 * `x = !cmd` captures stdout+stderr as a list of lines in `x`.
 * `!echo #{x}` interpolates Elixir values.
 * `sh("cmd")` does the same capture from inside Elixir code.
@@ -116,23 +151,38 @@ shows the current values and reports invalid entries.
 * **Ctrl-C during an interactive `!command` does nothing** (the VM ignores the signal
   and the child is not in the terminal's foreground group). Programs that handle
   Ctrl-C themselves work normally. A captured command (`x = !cmd`) can be interrupted.
-* Each input is evaluated in a fresh process, so the process dictionary does not
-  carry over between inputs (variables, imports and aliases do).
-* No tab completion yet.
-* Wide characters (CJK, emoji) can misplace the cursor.
+* Character widths come from a built-in table (East Asian wide characters and
+  emoji are two columns), so rare symbols can be off by a column on some terminals.
 * The highlighter is a forgiving lexer, not the real parser: odd constructs may be
   coloured imperfectly. It never changes what runs.
 * `Mix.install/2` can run only once per VM (a Mix restriction).
-* Tested on Elixir 1.14.0 and 1.18.4 with Erlang/OTP 25 under Linux. OTP 26+ and
-  OpenBSD should work (only POSIX tools and `/dev/tty*` are used) but are untested.
+* Version 0.1 was tested on Elixir 1.14.0 and 1.18.4 with Erlang/OTP 25 under
+  Linux; version 0.2 on Elixir 1.20.0-rc.5 with Erlang/OTP 29 under Linux. Elixir
+  1.14+ and OpenBSD should work (only POSIX tools and `/dev/tty*` are used) but
+  are untested with 0.2.
 
 ## How it works
 
 `bin/eli` records the terminal device (`tty`) and starts the VM with `-noinput`
-(otherwise the VM's own stdin reader steals key presses) and `+Bi` (no Erlang BREAK
-menu on Ctrl-C). The terminal is put in raw mode with `stty` for the whole session
-and read with non-blocking polls; it is switched back to normal mode only while an
-interactive `!command` runs. Input is drawn by `Eli.Editor` (highlighting via
-`Eli.Highlighter`), evaluated by `Eli.Evaluator` (`Code.eval_quoted_with_env/3`)
-in a worker process that `Eli.Runner` can kill on Ctrl-C, and `Eli.TTYIO` serves
-`IO.gets/1` as the session's group leader.
+(otherwise the VM's own stdin reader steals key presses), `+Bi` (no Erlang BREAK
+menu on Ctrl-C) and `+sbwtdio none` (the I/O threads sleep instead of spinning
+after each read).
+
+* The terminal is put in raw mode with `stty` for the whole session (`min 0 time 1`)
+  and switched back to normal mode only while an interactive `!command` runs.
+* `Eli.Input`, a process of its own, reads it one byte at a time (larger chunks
+  inside a bracketed paste) and sends the bytes to the shell. A read waits in the
+  kernel, so an idle Eli uses no CPU (0.1.0 polled 125 times a second, about 6% of
+  a core).
+* `Eli.Editor` draws the input (highlighting via `Eli.Highlighter`, widths via
+  `Eli.Width`, completion via `Eli.Complete`). Input taller than the terminal is
+  edited through a window of lines that follows the cursor, and printed whole
+  once it runs, so the scrollback gets it exactly once.
+* `Eli.Evaluator` evaluates the code (`Code.eval_quoted_with_env/3`) in one
+  long-lived evaluator process run by `Eli.Runner`. Ctrl-C kills that process and
+  a new one starts with the next input; variables are kept by the shell.
+* `Eli.TTYIO` is the evaluator's group leader: it serves `IO.gets/1` while code
+  runs, and while the prompt is showing it hands output from other processes to
+  the editor, which prints it above the input. The default Logger handler writes
+  through it too.
+* SIGWINCH (terminal resized) redraws the input; SIGHUP (terminal closed) ends the VM.

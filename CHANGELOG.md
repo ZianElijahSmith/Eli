@@ -1,0 +1,32 @@
+# Changelog
+
+## 0.2.0
+
+New
+* Tab completion: modules, functions (Elixir and Erlang), variables, map keys,
+  magics, file names, programs after `!`.
+* Ctrl-R / Ctrl-S history search; Ctrl-Y (put back deleted text); Ctrl-_ (undo);
+  Alt-D / Ctrl-Delete (delete next word).
+* Magics: `%timeit`, `%whos`, `%history`, `%run`, `%load`, `%edit`, `%cd -`;
+  `exit()` / `quit()` leave; an unknown magic suggests the closest one.
+* `v()`, `v(n)`, `v(-n)` for earlier results.
+* Input that starts with a space is not saved in the history.
+* Output from other processes and log messages are printed above the line being
+  typed; `:io.columns/0` and `:io.read/1` work; terminal resizes are noticed
+  at once; closing the terminal ends the VM.
+* Errors name the input (`In[3]:1`) and leave out Eli's own stack frames.
+* A long result starts on the line after `Out[n]:` (like IPython).
+
+Fixed
+* All inputs run in one evaluator process (like IEx): `self()`, the process
+  dictionary, `flush()` and `start_link`ed processes carry over between inputs.
+* `v()` crashed.
+* `!cd /tmp && make` changed the session's directory; only a plain `cd` does now.
+* Escape followed by a key swallowed the key.
+* Idle CPU: about 6% of a core → 0.2% (the terminal is read by a blocking reader
+  process instead of polling).
+* Wide characters (CJK, emoji) no longer misplace the cursor.
+* A closing bracket on its own line dedents, like `end`.
+* Input taller than the terminal (a long paste) filled the scrollback with a new
+  copy of its first lines at every key press. It is now edited through a window
+  that follows the cursor and printed whole, once, when it runs.

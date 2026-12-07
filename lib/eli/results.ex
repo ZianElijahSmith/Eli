@@ -33,5 +33,15 @@ defmodule Eli.Results do
     end
   end
 
+  @doc "The `k`-th most recent result (1 is the last one)."
+  def nth_last(k) when is_integer(k) and k >= 1 do
+    numbers = :ets.select(@table, [{{:"$1", :_}, [{:is_integer, :"$1"}], [:"$1"]}])
+
+    case numbers |> Enum.sort(:desc) |> Enum.at(k - 1) do
+      nil -> :error
+      n -> fetch(n)
+    end
+  end
+
   def clear, do: :ets.delete_all_objects(@table)
 end

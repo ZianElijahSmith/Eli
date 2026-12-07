@@ -33,15 +33,29 @@ defmodule Eli.History do
     end
   end
 
-  @doc "Adds `text` to the front of `entries` and appends it to the history file."
+  @doc """
+  Adds `text` to the front of `entries` and appends it to the history file.
+
+  Input that starts with a single space is private and not kept anywhere (like
+  `HISTCONTROL=ignorespace` in bash): type ` token = "..."` to keep a secret
+  out of the history file.
+  """
   def add(entries, text, max) do
-    if List.first(entries) == text do
-      entries
-    else
-      persist(text)
-      Enum.take([text | entries], max)
+    cond do
+      private?(text) ->
+        entries
+
+      List.first(entries) == text ->
+        entries
+
+      true ->
+        persist(text)
+        Enum.take([text | entries], max)
     end
   end
+
+  @doc "Does `text` start with exactly one space (so it stays out of the history)?"
+  def private?(text), do: Regex.match?(~r/\A [^\s]/, text)
 
   def encode(text) do
     text |> String.replace("\\", "\\\\") |> String.replace("\n", "\\n")

@@ -8,10 +8,14 @@ defmodule Eli.Keys do
     * `:incomplete`      - the input ends in the middle of a key (needs more bytes)
     * `:empty`           - no input
 
+  When no more bytes come for an incomplete key, `flush/1` decides what it was
+  (a lone ESC is the Escape key).
+
   Keys are `{:char, grapheme}`, `{:paste, text}` or one of the atoms
   `:enter :newline :tab :backspace :delete :up :down :left :right :home :end
   :word_left :word_right :page_up :page_down :kill_eol :kill_bol :kill_word
-  :clear :interrupt :eof :ignore`.
+  :kill_word_forward :yank :undo :search :search_forward :cancel :escape :clear
+  :interrupt :eof :ignore`.
   """
 
   @type key :: {:char, String.t()} | {:paste, String.t()} | atom
@@ -29,15 +33,17 @@ defmodule Eli.Keys do
 
   def next(<<"\e[", rest::binary>>), do: csi(rest)
   def next(<<"\eO">>), do: :incomplete
-  def next(<<"\eO", c, rest::binary>>), do: {:ok, csi_key("", c), rest}
+  def next(<<"\eO", c, rest::binary>>), do: {:ok, ss3_key(c), rest}
   def next(<<"\e">>), do: :incomplete
 
-  # ESC followed by a key: "meta" / Alt
+  # ESC followed by a key: Alt (or "meta") combinations
   def next(<<"\e", c, rest::binary>>) when c in [?\r, ?\n], do: {:ok, :newline, rest}
-  def next(<<"\e", 127, rest::binary>>), do: {:ok, :kill_word, rest}
+  def next(<<"\e", c, rest::binary>>) when c in [127, 8], do: {:ok, :kill_word, rest}
   def next(<<"\e", ?b, rest::binary>>), do: {:ok, :word_left, rest}
   def next(<<"\e", ?f, rest::binary>>), do: {:ok, :word_right, rest}
-  def next(<<"\e", _, rest::binary>>), do: {:ok, :ignore, rest}
+  def next(<<"\e", ?d, rest::binary>>), do: {:ok, :kill_word_forward, rest}
+  # Anything else after ESC: the Escape key, then that key (nothing is lost).
+  def next(<<"\e", rest::binary>>), do: {:ok, :escape, rest}
 
   def next(<<c, rest::binary>>) when c in 0..31 or c == 127, do: {:ok, ctrl(c), rest}
   def next(<<c::utf8, rest::binary>>), do: {:ok, {:char, <<c::utf8>>}, rest}
@@ -45,6 +51,18 @@ defmodule Eli.Keys do
   def next(<<_, rest::binary>> = bin) do
     if truncated_utf8?(bin), do: :incomplete, else: {:ok, :ignore, rest}
   end
+
+  @doc """
+  Decodes the start of input that `next/1` called `:incomplete` once it is clear
+  no more bytes are coming: a lone ESC (or a broken escape sequence) is
+  `:escape`, an unfinished paste is pasted as it is, a broken UTF-8 byte is
+  skipped.
+  """
+  @spec flush(binary) :: {:ok, key, binary} | :empty
+  def flush(""), do: :empty
+  def flush(<<"\e[200~", text::binary>>), do: {:ok, {:paste, clean_paste(text)}, ""}
+  def flush(<<"\e", rest::binary>>), do: {:ok, :escape, rest}
+  def flush(<<_, rest::binary>>), do: {:ok, :ignore, rest}
 
   # -- CSI sequences: ESC [ params final ---------------------------------------
 
@@ -72,14 +90,22 @@ defmodule Eli.Keys do
   defp csi_key("1", ?~), do: :home
   defp csi_key("7", ?~), do: :home
   defp csi_key("3", ?~), do: :delete
+  # Ctrl-Delete / Alt-Delete
+  defp csi_key(p, ?~) when p in ["3;5", "3;3"], do: :kill_word_forward
   defp csi_key("4", ?~), do: :end
   defp csi_key("8", ?~), do: :end
   defp csi_key("5", ?~), do: :page_up
   defp csi_key("6", ?~), do: :page_down
   defp csi_key(_, _), do: :ignore
 
-  # Ctrl (5) or Alt (3) modifier: ESC [ 1 ; 5 C
-  defp modified?(p), do: p in ["1;5", "1;3"]
+  # ESC O x: arrows in "application" mode; rxvt sends ESC O c / d for Ctrl-Right/Left.
+  defp ss3_key(?c), do: :word_right
+  defp ss3_key(?d), do: :word_left
+  defp ss3_key(?M), do: :enter
+  defp ss3_key(c), do: csi_key("", c)
+
+  # Ctrl (5) or Alt (3) modifier: ESC [ 1 ; 5 C (or ESC [ 5 C on some terminals)
+  defp modified?(p), do: p in ["1;5", "1;3", "5", "3"]
 
   # -- control bytes ---------------------------------------------------------------
 
@@ -89,6 +115,7 @@ defmodule Eli.Keys do
   defp ctrl(4), do: :eof
   defp ctrl(5), do: :end
   defp ctrl(6), do: :right
+  defp ctrl(7), do: :cancel
   defp ctrl(8), do: :backspace
   defp ctrl(9), do: :tab
   defp ctrl(10), do: :newline
@@ -97,8 +124,12 @@ defmodule Eli.Keys do
   defp ctrl(13), do: :enter
   defp ctrl(14), do: :down
   defp ctrl(16), do: :up
+  defp ctrl(18), do: :search
+  defp ctrl(19), do: :search_forward
   defp ctrl(21), do: :kill_bol
   defp ctrl(23), do: :kill_word
+  defp ctrl(25), do: :yank
+  defp ctrl(31), do: :undo
   defp ctrl(127), do: :backspace
   defp ctrl(_), do: :ignore
 

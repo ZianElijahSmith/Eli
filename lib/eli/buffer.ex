@@ -92,6 +92,12 @@ defmodule Eli.Buffer do
 
   def kill_word(%__MODULE__{left: left} = b), do: %{b | left: strip_word_end(left)}
 
+  @doc "Delete the word after the cursor (Alt-D, Ctrl-Delete)."
+  def kill_word_forward(%__MODULE__{right: right} = b) do
+    [gone] = Regex.run(~r/\A\s*(?:\w+|[^\w\s]+)?/u, right)
+    %{b | right: binary_part(right, byte_size(gone), byte_size(right) - byte_size(gone))}
+  end
+
   defp strip_word_end(left) do
     left |> String.trim_trailing() |> then(&Regex.replace(~r/(?:\w+|[^\w\s]+)\z/u, &1, ""))
   end
@@ -125,12 +131,15 @@ defmodule Eli.Buffer do
   defp opens_block?(line),
     do: Regex.match?(~r/(?:\bdo|->|[\(\[\{]|\b(?:else|rescue|catch|after))\s*\z/, line)
 
-  @doc "Dedent a line that consists only of `end`, `else`, `rescue`, `catch` or `after`."
+  @doc """
+  Dedent a line that consists only of `end`, `else`, `rescue`, `catch`, `after`
+  or a closing bracket.
+  """
   def dedent(%__MODULE__{left: left, right: right} = b) do
     {kept, current} = split_last_line(left)
     at_eol? = right == "" or String.starts_with?(right, "\n")
 
-    if at_eol? and Regex.match?(~r/\A {2,}(?:end|else|rescue|catch|after)\z/, current) do
+    if at_eol? and Regex.match?(~r/\A {2,}(?:end|else|rescue|catch|after|[\)\]\}])\z/, current) do
       <<_::binary-size(2), keep::binary>> = current
       %{b | left: kept <> keep}
     else

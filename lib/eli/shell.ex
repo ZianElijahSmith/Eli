@@ -34,17 +34,66 @@ defmodule Eli.Shell do
     e -> {:error, Exception.message(e)}
   end
 
-  @doc "Changes the working directory of the whole session (`cd`, `cd ~/x`, `cd -` is not supported)."
+  @doc """
+  If `cmd` is just `cd` with at most one plain (or quoted) directory, returns
+  `{:cd, dir}`: that changes the directory of the whole session. Anything more
+  (`cd /tmp && make`) is `:no` and runs in a shell like any other command.
+  """
+  def plain_cd(cmd) do
+    case Regex.run(~r/\Acd(?:[ \t]+(.*?))?[ \t]*\z/s, String.trim(cmd)) do
+      [_] -> {:cd, ""}
+      [_, arg] -> plain_dir(arg)
+      nil -> :no
+    end
+  end
+
+  defp plain_dir(arg) do
+    cond do
+      m = Regex.run(~r/\A"([^"$`\\]*)"\z/, arg) -> {:cd, Enum.at(m, 1)}
+      m = Regex.run(~r/\A'([^']*)'\z/, arg) -> {:cd, Enum.at(m, 1)}
+      Regex.match?(~r/[\s;&|<>()$`\\"'*?\[\]{}#]/, arg) -> :no
+      true -> {:cd, arg}
+    end
+  end
+
+  @doc """
+  Changes the working directory of the whole session: `cd`, `cd DIR`,
+  `cd ~/x`, `cd -` (back to the previous one). Keeps `PWD` and `OLDPWD` up to
+  date for child programs. Returns `{:ok, new_dir}` or `{:error, message}`.
+  """
   def change_dir(arg) do
-    dir =
+    old = File.cwd!()
+
+    target =
       case String.trim(arg) do
-        "" -> System.user_home() || "/"
-        path -> Path.expand(path)
+        "" -> {:ok, System.user_home() || "/"}
+        "-" -> previous_dir()
+        path -> {:ok, Path.expand(path)}
       end
 
+    with {:ok, dir} <- target,
+         :ok <- cd(dir) do
+      new = File.cwd!()
+      System.put_env("OLDPWD", old)
+      System.put_env("PWD", new)
+      {:ok, new}
+    end
+  end
+
+  defp previous_dir do
+    case System.get_env("OLDPWD") do
+      dir when dir not in [nil, ""] -> {:ok, dir}
+      _ -> {:error, "cd: OLDPWD not set"}
+    end
+  end
+
+  defp cd(dir) do
     case File.cd(dir) do
-      :ok -> {:ok, dir}
+      :ok -> :ok
       {:error, reason} -> {:error, "cd: #{dir}: #{:file.format_error(reason)}"}
     end
   end
+
+  @doc "Quotes `text` for `sh` (single quotes)."
+  def shell_quote(text), do: "'" <> String.replace(text, "'", ~S('\'')) <> "'"
 end

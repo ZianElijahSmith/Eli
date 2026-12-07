@@ -6,10 +6,13 @@ defmodule Eli.Evaluator do
 
   alias Eli.Style
 
-  @doc "A fresh evaluation environment with the IEx helpers and `Eli.Helpers` imported."
+  @doc """
+  A fresh evaluation environment with the IEx helpers and `Eli.Helpers` imported
+  (Eli's `v/0,1` replace IEx's, which need an IEx server).
+  """
   def new_env do
     env = Code.env_for_eval(file: "eli", line: 1)
-    quoted = Code.string_to_quoted!("import IEx.Helpers\nimport Eli.Helpers")
+    quoted = Code.string_to_quoted!("import IEx.Helpers, except: [v: 0, v: 1]\nimport Eli.Helpers")
     {_, _, env} = Code.eval_quoted_with_env(quoted, [], env)
     env
   end
@@ -26,19 +29,28 @@ defmodule Eli.Evaluator do
     end
   end
 
-  @doc "Evaluates `code`; returns `{:ok, value, binding, env}` or `{:error, message}`."
-  def eval(code, binding, env) do
-    quoted = Code.string_to_quoted!(code, file: "eli", line: 1)
-    {value, binding, env} = Code.eval_quoted_with_env(quoted, binding, env)
+  @doc """
+  Evaluates `code`; returns `{:ok, value, binding, env}` or `{:error, message}`.
+
+  `opts[:file]` names the code in warnings, errors and stack traces (the shell
+  uses `In[n]`).
+  """
+  def eval(code, binding, env, opts \\ []) do
+    file = Keyword.get(opts, :file, "eli")
+    quoted = Code.string_to_quoted!(code, file: file, line: 1)
+    {value, binding, env} = Code.eval_quoted_with_env(quoted, binding, %{env | file: file})
     {:ok, value, binding, env}
   catch
     kind, reason -> {:error, format_error(kind, reason, __STACKTRACE__)}
   end
 
-  @doc "Inspects a value with the user's `eli_inspect` options, coloured like the input."
-  def inspect_value(value, settings) do
+  @doc """
+  Inspects a value with the user's `eli_inspect` options, coloured like the
+  input, to fit in `width` columns.
+  """
+  def inspect_value(value, settings, width \\ 80) do
     opts =
-      [width: Process.get(:eli_cols, 80)]
+      [width: width]
       |> Keyword.merge(settings.inspect)
       |> Keyword.put(:syntax_colors, syntax_colors(settings.ansi))
 
@@ -64,19 +76,53 @@ defmodule Eli.Evaluator do
     if colors == [], do: [], else: colors ++ [reset: Style.reset()]
   end
 
-  defp format_error(kind, %{__struct__: mod} = reason, _stack)
-       when kind == :error and mod in [SyntaxError, TokenMissingError, CompileError],
-       do: Exception.format_banner(kind, reason)
+  @doc false
+  def format_error(kind, reason, stack) do
+    {blamed, stack} = Exception.blame(kind, reason, stack)
 
-  defp format_error(kind, reason, stack), do: Exception.format(kind, reason, prune(stack))
+    case blamed do
+      %CompileError{description: "cannot compile file (errors have been logged)" <> _} ->
+        "** (CompileError) cannot compile code (errors have been logged)"
 
-  # Drop our own frames (and the evaluator's) from the end of the stacktrace.
-  defp prune(stack), do: Enum.take_while(stack, fn {mod, _, _, _} -> not internal?(mod) end)
+      %{__struct__: mod}
+      when kind == :error and
+             mod in [SyntaxError, TokenMissingError, MismatchedDelimiterError, CompileError] ->
+        Exception.format_banner(kind, blamed)
 
-  defp internal?(mod) do
+      _ ->
+        banner = Exception.format_banner(kind, blamed, stack)
+
+        case prune(stack) do
+          [] -> banner
+          frames -> banner <> "\n" <> Exception.format_stacktrace(frames)
+        end
+    end
+  end
+
+  @doc false
+  # Drops the frames of the machinery that runs the code (Eli, the evaluator,
+  # the compiler); what is left is the code that was typed (`In[3]:1: (file)`)
+  # and the functions it called. The evaluator often reports the same line of
+  # typed code twice in a row (a fn and the call around it); once is enough.
+  def prune(stack) do
+    stack
+    |> Enum.reject(&machinery?/1)
+    |> Enum.dedup_by(fn
+      {mod, :__FILE__, arity, info} -> {mod, arity, info[:file], info[:line]}
+      frame -> {:keep, make_ref(), frame}
+    end)
+  end
+
+  defp machinery?({mod, fun, _, _}) when is_atom(mod) do
     name = Atom.to_string(mod)
 
-    mod in [Code, Eli] or String.starts_with?(name, "Elixir.Eli.") or
-      String.starts_with?(name, "elixir") or name == "erl_eval"
+    cond do
+      # the typed code itself (`:elixir_compiler` or a compiled `:elixir_compiler_N`)
+      fun == :__FILE__ and String.starts_with?(name, "elixir_compiler") -> false
+      mod in [:erl_eval, :elixir, Code, Module.ParallelChecker, Eli] -> true
+      true -> String.starts_with?(name, "Elixir.Eli.") or String.starts_with?(name, "elixir_")
+    end
   end
+
+  defp machinery?(_frame), do: false
 end
