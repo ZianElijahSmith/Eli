@@ -1,4 +1,4 @@
-# Started by bin/eli.ps1 (Windows). The code lives in a file because elixir.bat
+# Started by bin/eli_launcher.ps1 (Windows). The code lives in a file because elixir.bat
 # cannot pass parentheses in an -e argument through cmd.exe safely.
 #
 # Inside a Mix project (eli -S mix), Mix (1.15+) prunes code paths that are not

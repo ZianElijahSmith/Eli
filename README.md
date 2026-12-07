@@ -222,7 +222,7 @@ after each read).
 * SIGWINCH (terminal resized) redraws the input; SIGHUP (terminal closed) ends the VM.
 
 On Windows there is no `stty`, `/dev/tty` or SIGWINCH. `bin\eli.cmd` runs
-`bin\eli.ps1`, which builds Eli, turns off the console's own Ctrl-C handling
+`bin\eli_launcher.ps1`, which builds Eli, turns off the console's own Ctrl-C handling
 (so Ctrl-C arrives as a key) and starts the VM. Eli then switches the console to
 raw input with `shell:start_interactive({noshell, raw})` (OTP 26+), reads keys
 through the group leader, sends output through `Eli.ConsoleIO` (which turns

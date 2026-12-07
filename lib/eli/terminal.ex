@@ -20,7 +20,7 @@ defmodule Eli.Terminal do
   (OTP 26+) switches the console to raw input with VT escape sequences, keys are
   read through the group leader (see `Eli.Input`), the size comes from
   `:io.rows/1` and `:io.columns/1`, and a small process polls the size to notice
-  resizes. The launcher (`bin/eli.ps1`) turns off the console's own Ctrl-C
+  resizes. The launcher (`bin/eli_launcher.ps1`) turns off the console's own Ctrl-C
   handling so Ctrl-C arrives as the byte 3, as it does on Unix.
   """
 
