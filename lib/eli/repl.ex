@@ -49,6 +49,12 @@ defmodule Eli.Repl do
     # Linked processes (the terminal reader, the IO server) must not take the
     # shell down with them if they crash.
     Process.flag(:trap_exit, true)
+
+    # Windows: everything goes through Eli.ConsoleIO, which turns \n into \r\n.
+    if Terminal.windows?() do
+      Process.group_leader(self(), Eli.ConsoleIO.start(Process.group_leader()))
+    end
+
     # The evaluator's group leader: IO.gets/1 and friends (see Eli.TTYIO).
     io = TTYIO.start(Process.group_leader())
     Process.put(:eli_ttyio, io)

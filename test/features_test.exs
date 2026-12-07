@@ -141,9 +141,16 @@ defmodule Eli.CompleteTest do
     end)
   end
 
-  test "programs for the first word of a shell command", %{binding: b, env: e} do
-    assert {"s", cands} = Complete.complete("!s", b, e)
-    assert {"sh", "sh"} in cands
+  if match?({:win32, _}, :os.type()) do
+    test "programs for the first word of a shell command", %{binding: b, env: e} do
+      assert {"cm", cands} = Complete.complete("!cm", b, e)
+      assert Enum.any?(cands, fn {name, _} -> String.downcase(name) == "cmd.exe" end)
+    end
+  else
+    test "programs for the first word of a shell command", %{binding: b, env: e} do
+      assert {"s", cands} = Complete.complete("!s", b, e)
+      assert {"sh", "sh"} in cands
+    end
   end
 
   test "nothing to complete", %{binding: b, env: e} do
@@ -173,9 +180,23 @@ defmodule Eli.CommandNewTest do
     assert Shell.plain_cd("ls") == :no
   end
 
-  test "shell quoting" do
-    assert Shell.shell_quote("a b") == "'a b'"
-    assert Shell.shell_quote("it's") == ~S|'it'\''s'|
+  if match?({:win32, _}, :os.type()) do
+    test "shell quoting" do
+      assert Shell.shell_quote(~S|C:\My Files\a.exs|) == ~S|"C:\My Files\a.exs"|
+    end
+
+    test "Windows cd forms" do
+      assert Shell.plain_cd(~S|cd C:\Users|) == {:cd, ~S|C:\Users|}
+      assert Shell.plain_cd(~S|cd /d D:\work|) == {:cd, ~S|D:\work|}
+      assert Shell.plain_cd(~S|chdir "C:\My Files"|) == {:cd, ~S|C:\My Files|}
+      assert Shell.plain_cd("cd %USERPROFILE%") == :no
+      assert Shell.plain_cd("cd x & dir") == :no
+    end
+  else
+    test "shell quoting" do
+      assert Shell.shell_quote("a b") == "'a b'"
+      assert Shell.shell_quote("it's") == ~S|'it'\''s'|
+    end
   end
 
   test "input starting with one space is private" do

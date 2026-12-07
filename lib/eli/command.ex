@@ -536,7 +536,7 @@ defmodule Eli.Command do
   defp open_editor(path) do
     editor =
       Enum.find([System.get_env("VISUAL"), System.get_env("EDITOR")], &(&1 not in [nil, ""])) ||
-        "vi"
+        if(Eli.Terminal.windows?(), do: "notepad", else: "vi")
 
     case Shell.run(editor <> " " <> Shell.shell_quote(path)) do
       {:ok, 0} -> :ok

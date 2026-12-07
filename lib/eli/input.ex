@@ -22,23 +22,71 @@ defmodule Eli.Input do
 
   @doc "Opens the terminal at `path` and sends input to `owner`. Returns `{:ok, pid}` or `{:error, reason}`."
   def start(path, owner) do
-    parent = self()
-    pid = spawn_link(fn -> init(path, owner, parent) end)
+    if Eli.Terminal.windows?() do
+      start_console(owner)
+    else
+      parent = self()
+      pid = spawn_link(fn -> init(path, owner, parent) end)
 
-    receive do
-      {^pid, :ok} -> {:ok, pid}
-      {^pid, {:error, _} = error} -> error
+      receive do
+        {^pid, :ok} -> {:ok, pid}
+        {^pid, {:error, _} = error} -> error
+      end
     end
   end
 
   @doc "Stops reading (waits for the read in progress: at most 0.1 s)."
-  def pause(pid), do: call(pid, :pause)
+  def pause(pid), do: if(Eli.Terminal.windows?(), do: :ok, else: call(pid, :pause))
 
   @doc "Starts reading again after `pause/1`."
-  def resume(pid), do: call(pid, :resume)
+  def resume(pid), do: if(Eli.Terminal.windows?(), do: :ok, else: call(pid, :resume))
 
   @doc "Closes the terminal and ends the reader."
-  def stop(pid), do: call(pid, :stop)
+  def stop(pid) do
+    if Eli.Terminal.windows?() and is_pid(pid) do
+      Process.unlink(pid)
+      Process.exit(pid, :kill)
+      :ok
+    else
+      call(pid, :stop)
+    end
+  end
+
+  # -- Windows ---------------------------------------------------------------------
+  #
+  # The console is in raw mode through the VM's own terminal driver (see
+  # Eli.Terminal), so keys are read from the group leader. A one-character
+  # read returns as soon as a key is pressed and waits without using CPU.
+  # Windows never needs the reader paused: `!commands` there get no keyboard.
+
+  defp start_console(owner) do
+    gl = Process.group_leader()
+
+    pid =
+      spawn_link(fn ->
+        Process.group_leader(self(), gl)
+        console_loop(gl, owner)
+      end)
+
+    {:ok, pid}
+  end
+
+  defp console_loop(gl, owner) do
+    case IO.getn(gl, "", 1) do
+      data when is_binary(data) and data != "" ->
+        send(owner, {:eli_input, data})
+        console_loop(gl, owner)
+
+      "" ->
+        console_loop(gl, owner)
+
+      :eof ->
+        send(owner, {:eli_input_closed, :eof})
+
+      {:error, reason} ->
+        send(owner, {:eli_input_closed, reason})
+    end
+  end
 
   defp call(nil, _request), do: :ok
 

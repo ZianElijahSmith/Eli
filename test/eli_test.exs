@@ -186,7 +186,9 @@ defmodule Eli.HistoryTest do
     assert History.add(entries, "def f do\n  1\nend", 10) == entries
     assert History.load(10) == ["def f do\n  1\nend", "1 + 1"]
     assert History.load(1) == ["def f do\n  1\nend"]
-    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    # Unix permission bits; on Windows the user's profile folder is what keeps it private.
+    unless match?({:win32, _}, :os.type()),
+      do: assert(Bitwise.band(File.stat!(path).mode, 0o777) == 0o600)
   end
 end
 

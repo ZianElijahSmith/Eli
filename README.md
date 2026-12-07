@@ -47,6 +47,39 @@ ln -s ~/src/eli/bin/eli ~/.local/bin/eli             # any directory on your PAT
 eli
 ```
 
+### Windows
+
+Needs Elixir 1.15+ with Erlang/OTP 26+ (the official Windows installers are fine)
+and Windows 10 or 11. Nothing else: the launcher uses the PowerShell that comes
+with Windows.
+
+```bat
+:: from a Command Prompt, PowerShell or Windows Terminal window
+cd C:\path\to\eli
+bin\eli
+```
+
+To type just `eli` anywhere, add the `bin` folder to your PATH (Settings → System →
+About → Advanced system settings → Environment Variables). `bin\eli.cmd` works
+whatever the PowerShell execution policy is. Windows Terminal (the default on
+Windows 11) gives the best result.
+
+Differences on Windows:
+
+* `!cmd` runs in `cmd.exe` (set `ELI_SHELL` to `powershell`, `pwsh`, or a shell
+  that takes `-c`, such as Git Bash's `bash`). The output is shown as it arrives
+  and **Ctrl-C stops the command** and everything it started, but commands get no
+  keyboard input, so interactive programs (`!python`, `!vim`, `!more`) don't work.
+* `!cd DIR`, `!cd /d D:\DIR` and `!chdir DIR` change the session's directory;
+  Tab completion understands `\` as well as `/` and offers programs from `PATH`
+  with a `PATHEXT` extension.
+* `%edit` opens Notepad unless `VISUAL` or `EDITOR` is set. If Notepad is
+  already open it may hand the file to the open window and return at once; set
+  `EDITOR` to an editor that waits, e.g. `code --wait`.
+
+Run the end-to-end test with `pip install pywinpty pyte psutil` and
+`python test\pty\windows.py`.
+
 The launcher compiles Eli on first use and again <strong>whenever the sources change.</strong>
 <br><br>
 This makes it VERY convenient and easy to update whenever sources change.
@@ -187,6 +220,14 @@ after each read).
   the editor, which prints it above the input. The default Logger handler writes
   through it too.
 * SIGWINCH (terminal resized) redraws the input; SIGHUP (terminal closed) ends the VM.
+
+On Windows there is no `stty`, `/dev/tty` or SIGWINCH. `bin\eli.cmd` runs
+`bin\eli.ps1`, which builds Eli, turns off the console's own Ctrl-C handling
+(so Ctrl-C arrives as a key) and starts the VM. Eli then switches the console to
+raw input with `shell:start_interactive({noshell, raw})` (OTP 26+), reads keys
+through the group leader, sends output through `Eli.ConsoleIO` (which turns
+`\n` into `\r\n`, the job `stty`'s output processing does on Unix), and polls
+the console size four times a second to notice resizes.
 
 
 ## Feedback

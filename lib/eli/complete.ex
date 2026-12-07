@@ -86,16 +86,35 @@ defmodule Eli.Complete do
   end
 
   defp programs(word) do
+    windows? = Eli.Terminal.windows?()
+    separator = if windows?, do: ";", else: ":"
+
     names =
-      for dir <- (System.get_env("PATH") || "") |> String.split(":", trim: true) |> Enum.uniq(),
+      for dir <- (System.get_env("PATH") || "") |> String.split(separator, trim: true) |> Enum.uniq(),
           {:ok, files} <- [File.ls(dir)],
           file <- files,
-          String.starts_with?(file, word),
-          executable?(Path.join(dir, file)),
+          starts_with?(file, word, windows?),
+          executable?(Path.join(dir, file), windows?),
           do: file
 
     {word, names |> Enum.uniq() |> Enum.sort() |> Enum.map(&{&1, &1})}
   end
+
+  # Windows file names are case-insensitive.
+  defp starts_with?(file, word, true), do: String.starts_with?(String.downcase(file), String.downcase(word))
+  defp starts_with?(file, word, false), do: String.starts_with?(file, word)
+
+  # Windows: a program is a file whose extension is in PATHEXT (.exe, .bat, ...).
+  defp executable?(path, true) do
+    exts =
+      (System.get_env("PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+      |> String.downcase()
+      |> String.split(";", trim: true)
+
+    String.downcase(Path.extname(path)) in exts and File.regular?(path)
+  end
+
+  defp executable?(path, false), do: executable?(path)
 
   defp executable?(path) do
     case File.stat(path) do
@@ -115,8 +134,12 @@ defmodule Eli.Complete do
   def path("~"), do: {"~", [{"~/", "~/"}]}
 
   def path(fragment) do
+    # Windows paths may use either slash.
+    separators = if Eli.Terminal.windows?(), do: ["/", "\\"], else: ["/"]
+    slash = if String.contains?(fragment, "\\") and "\\" in separators, do: "\\", else: "/"
+
     {dir_text, base} =
-      case :binary.matches(fragment, "/") do
+      case :binary.matches(fragment, separators) do
         [] ->
           {"", fragment}
 
@@ -134,7 +157,7 @@ defmodule Eli.Complete do
           for name <- names,
               String.starts_with?(name, base),
               hidden? or not String.starts_with?(name, "."),
-              do: if(File.dir?(Path.join(dir, name)), do: name <> "/", else: name)
+              do: if(File.dir?(Path.join(dir, name)), do: name <> slash, else: name)
 
         {base, candidates |> Enum.sort() |> Enum.map(&{&1, &1})}
 

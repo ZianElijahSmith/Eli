@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+New
+* Windows support: `bin\eli.cmd` launcher; raw console input through the VM's own
+  terminal driver (OTP 26+); `!commands` run in `cmd.exe` (or `ELI_SHELL`) with
+  live output and Ctrl-C; resizes noticed by polling; Tab completion of
+  `PATHEXT` programs and `\` paths; `%edit` defaults to Notepad.
+* `test/pty/windows.py`: end-to-end test on a Windows console (ConPTY);
+  `test/pty/harness.py` runs on both Unix and Windows.
+
 ## 0.2.0
 
 New

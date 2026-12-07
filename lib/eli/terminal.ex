@@ -14,6 +14,14 @@ defmodule Eli.Terminal do
 
   The terminal size is cached and refreshed on SIGWINCH (window resized; OTP 26+)
   and before every prompt. SIGHUP (terminal closed) ends the session.
+
+  On Windows there is no `stty`, `/dev/tty` or SIGWINCH. There the VM's own
+  terminal driver does the work: `shell:start_interactive({noshell, raw})`
+  (OTP 26+) switches the console to raw input with VT escape sequences, keys are
+  read through the group leader (see `Eli.Input`), the size comes from
+  `:io.rows/1` and `:io.columns/1`, and a small process polls the size to notice
+  resizes. The launcher (`bin/eli.ps1`) turns off the console's own Ctrl-C
+  handling so Ctrl-C arrives as the byte 3, as it does on Unix.
   """
 
   # `min 0 time 1`: a read returns as soon as there is a byte, or after 0.1 s
@@ -21,15 +29,36 @@ defmodule Eli.Terminal do
   @raw "-icanon -echo -isig -iexten -icrnl -ixon min 0 time 1"
   @table :eli_terminal
 
+  @doc "True on Windows, where the console is driven through the VM (see the moduledoc)."
+  def windows?, do: match?({:win32, _}, :os.type())
+
   @doc "Path of the terminal device (`ELI_TTY`, set by the launcher; `/dev/tty` otherwise)."
-  def path, do: System.get_env("ELI_TTY") || "/dev/tty"
+  def path do
+    if windows?(), do: "CON", else: System.get_env("ELI_TTY") || "/dev/tty"
+  end
 
   @doc """
   Puts the terminal in raw mode with bracketed paste on and remembers how to undo
   it. Resize and hang-up signals are reported to `owner` (`:eli_winch`) or end the
   VM.
   """
-  def start(owner \\ self()) do
+  def start(owner \\ self())
+
+  def start(owner) do
+    if windows?(), do: start_windows(owner), else: start_unix(owner)
+  end
+
+  defp start_windows(owner) do
+    table()
+    :ets.insert(@table, {:gl, Process.group_leader()})
+    _ = :shell.start_interactive({:noshell, :raw})
+    refresh_size()
+    __MODULE__.Resize.start(owner)
+    IO.write("\e[?2004h")
+    :ok
+  end
+
+  defp start_unix(owner) do
     table()
     {out, _} = stty(~S|-g <"$T"; stty | <> @raw <> ~S| <"$T"|)
     saved = out |> String.split("\n", trim: true) |> List.first()
@@ -48,7 +77,16 @@ defmodule Eli.Terminal do
   @doc "Restores the terminal settings from before `start/1`."
   def stop do
     IO.write("\e[?2004l")
-    restore()
+
+    if windows?() do
+      try do
+        :shell.start_interactive({:noshell, :cooked})
+      catch
+        _, _ -> :ok
+      end
+    else
+      restore()
+    end
   end
 
   @doc "Tells `cooked/1` which `Eli.Input` reader to pause."
@@ -64,6 +102,10 @@ defmodule Eli.Terminal do
   itself.
   """
   def cooked(fun) do
+    if windows?(), do: fun.(), else: cooked_unix(fun)
+  end
+
+  defp cooked_unix(fun) do
     input = lookup(:input)
     Eli.Input.pause(input)
     IO.write("\e[?2004l")
@@ -94,19 +136,45 @@ defmodule Eli.Terminal do
 
   @doc "Asks the terminal for its size again and caches it."
   def refresh_size do
-    {out, _} = stty(~S|size <"$T"|)
-
     size =
-      with [r, c] <- String.split(out),
-           {rows, ""} when rows > 0 <- Integer.parse(r),
-           {cols, ""} when cols > 0 <- Integer.parse(c) do
-        {rows, cols}
-      else
-        _ -> {env_int("LINES", 24), env_int("COLUMNS", 80)}
+      case query_size() do
+        {:ok, size} -> size
+        :error -> {env_int("LINES", 24), env_int("COLUMNS", 80)}
       end
 
     if :ets.whereis(@table) != :undefined, do: :ets.insert(@table, {:size, size})
     size
+  end
+
+  @doc false
+  # `{:ok, {rows, cols}}` straight from the terminal, or `:error`.
+  def query_size do
+    if windows?(), do: query_size_windows(), else: query_size_unix()
+  end
+
+  defp query_size_unix do
+    {out, _} = stty(~S|size <"$T"|)
+
+    with [r, c] <- String.split(out),
+         {rows, ""} when rows > 0 <- Integer.parse(r),
+         {cols, ""} when cols > 0 <- Integer.parse(c) do
+      {:ok, {rows, cols}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp query_size_windows do
+    gl = lookup(:gl) || Process.group_leader()
+
+    with {:ok, rows} when rows > 0 <- :io.rows(gl),
+         {:ok, cols} when cols > 0 <- :io.columns(gl) do
+      {:ok, {rows, cols}}
+    else
+      _ -> :error
+    end
+  catch
+    _, _ -> :error
   end
 
   defp restore do
@@ -138,6 +206,39 @@ defmodule Eli.Terminal do
     case Integer.parse(System.get_env(name) || "") do
       {n, _} when n > 0 -> n
       _ -> default
+    end
+  end
+
+  defmodule Resize do
+    @moduledoc false
+    # Windows has no SIGWINCH: poll the console size and send `:eli_winch` to the
+    # shell when it changes. A size query is a message round trip to the VM's
+    # terminal driver, so four a second costs next to nothing.
+    @every 250
+
+    def start(owner) do
+      gl = Process.group_leader()
+
+      spawn_link(fn ->
+        Process.group_leader(self(), gl)
+        loop(owner, Eli.Terminal.size())
+      end)
+    end
+
+    defp loop(owner, last) do
+      Process.sleep(@every)
+
+      case Eli.Terminal.query_size() do
+        {:ok, ^last} ->
+          loop(owner, last)
+
+        {:ok, size} ->
+          send(owner, :eli_winch)
+          loop(owner, size)
+
+        :error ->
+          loop(owner, last)
+      end
     end
   end
 
