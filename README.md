@@ -20,6 +20,7 @@ An IPython-style interactive shell for Elixir, written in Elixir. No dependencie
 | trailing `;` hides the result | same |
 | ` code` (leading space) | not saved in the history, like bash's `ignorespace` |
 | `obj?` | `h Enum.map`: all of the IEx helpers (`h i t b exports c r flush ...`) are imported |
+| `dir(obj)`, `dir()` | `dir Enum`, `dir Enum.map`, `dir x`, `dir()`: see [Looking around with dir](#looking-around-with-dir) |
 | KeyboardInterrupt | Ctrl-C stops a running evaluation and keeps your variables |
 | `input()` | `IO.gets/1`, `IO.read/1`, `:io.read/1` work; `:io.columns/0` knows the terminal width |
 
@@ -166,6 +167,66 @@ shows the current values and reports invalid entries.
 | `%settings`, `%help`, `%exit` | |
 
 Errors name the input they came from (`In[3]:1: (file)`), like IPython's cells.
+
+## Looking around with dir
+
+`dir` is Python's `dir()` for Elixir. Elixir values have no methods to list, so it
+answers the question behind `dir()`: what is this, and what can I do with it?
+
+| you type | you get |
+|---|---|
+| `dir Enum` | the module's functions, macros, callbacks and types, one line each: arguments and the first sentence of the docs; also struct fields, behaviours, and what a protocol is implemented for |
+| `dir Enum, "sort"` | only the names containing `sort` (case ignored); `dir Enum, ~r/^map/` takes a regex |
+| `dir Enum.map` | every arity of the function: arguments, `@spec`, summary (`dir Enum.map/2` for one arity) |
+| `dir is_atom`, `dir case` | the same for an imported function or macro (Kernel, IEx helpers, special forms) |
+| `dir x` | a value: its type, its keys / fields / elements, the protocols it implements and the functions of its module (`Map` for a map, `String` for a string, `URI` for a `%URI{}` ...) |
+| `dir &String.upcase/1` | a function value: the function it points to |
+| `dir()` | your variables (with type and value), the settings, and the helpers you can call |
+| `dir :lists` | Erlang modules work too |
+
+```
+In [1]: dir Enum, "sort"
+Enum  module
+  Functions for working with collections (known as enumerables).
+
+Functions (3 of 89 match "sort")
+  sort(enumerable)                     Sorts the enumerable according to Erlang's te...
+  sort(enumerable, sorter)             Sorts the enumerable by the given function.
+  sort_by(enumerable, mapper, sorter \\ :asc)  Sorts the mapped results of the enume...
+
+h Enum: full docs. dir Enum.name: one function. dir Enum, "text": only matching names.
+Not listed: 14 hidden (@doc false).
+
+In [2]: dir Enum.map
+Enum.map/2  function
+  map(enumerable, fun)
+  @spec map(t(), (element() -> any())) :: list()
+  Returns a list where each element is the result of invoking fun on each corresponding
+  element of enumerable.
+
+h Enum.map shows the full documentation and examples.
+
+In [3]: user = %{name: "Ada", langs: ["en"]}; dir user
+map, 2 keys
+  %{name: "Ada", langs: ["en"]}
+
+Keys (2)
+  langs:  ["en"]
+  name:   "Ada"
+
+Protocols  Collectable, Enumerable, Inspect, JSON.Encoder
+
+Functions in Map  dir Map.name for one
+  delete/2           drop/2             equal?/2           fetch!/2
+  fetch/2            filter/2           from_keys/2        from_struct/1
+  get/2,3            get_and_update!/3  get_and_update/3   get_lazy/3
+  ...
+
+Enumerable  Enum and Stream functions work on it (as {key, value} pairs): dir Enum
+```
+
+`dir` prints in the session's colours and fits the terminal width. `h` then
+gives the full documentation and examples for anything it lists.
 
 ## Shell commands
 

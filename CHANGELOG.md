@@ -9,6 +9,12 @@ New
   `PATHEXT` programs and `\` paths; `%edit` defaults to Notepad.
 * `test/pty/windows.py`: end-to-end test on a Windows console (ConPTY);
   `test/pty/harness.py` runs on both Unix and Windows.
+* `dir`, like Python's `dir()`: `dir Enum` lists a module's functions, macros,
+  callbacks and types with their arguments and a one-line summary each;
+  `dir Enum.map` shows a function's arities, `@spec` and summary; `dir x` shows
+  what a value is (type, keys or fields, protocols) and the functions that work
+  on it; `dir()` lists variables, settings and helpers. `dir Enum, "sort"` (or a
+  regex) keeps only matching names.
 
 ## 0.2.0
 

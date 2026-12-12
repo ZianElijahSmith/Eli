@@ -31,6 +31,8 @@ defmodule Eli.Command do
                        next prompt; %edit FILE edits a file and runs it
 
     h Enum.map         documentation; every IEx helper works (h i t b exports c r flush ...)
+    dir Enum  dir x    like Python's dir(): a module's functions with summaries, a value's
+                       type, keys and functions (dir Enum.map, dir Enum, "sort", dir())
     v()  v(3)  v(-2)   last result / result of input 3 (Out[3]) / the one before the last
     sh("ls")           run a command and get its output as a list of lines
     Mix.install([...]) use Hex packages (once per session; or start with eli -d NAME)

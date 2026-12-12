@@ -40,4 +40,29 @@ defmodule Eli.Helpers do
 
   @doc "A built-in colour theme (`:dark` or `:light`); assign it with `eli_colors = theme(:light)`."
   def theme(name), do: Eli.Style.theme(name)
+
+  @doc """
+  Like Python's `dir()`: your variables, settings and the helpers you can call.
+  `dir(x)` looks at one thing (see `dir/2`).
+  """
+  defmacro dir do
+    quote do: Eli.Dir.show(:scope, nil, binding())
+  end
+
+  @doc """
+  Like Python's `dir(x)`: what `x` is and what you can do with it.
+
+      dir Enum               a module: functions, macros, callbacks, types, with a summary each
+      dir Enum, "sort"       only names containing "sort" (or a ~r/regex/)
+      dir Enum.map           a function: arities, @spec, summary (dir Enum.map/2: one arity)
+      dir is_atom            an imported function or macro
+      dir x                  a value: type, keys or fields, protocols, functions that take it
+      dir &String.upcase/1   a function value
+
+  `h` shows the full documentation of anything listed.
+  """
+  defmacro dir(term, filter \\ nil) do
+    target = Eli.Dir.target(term, __CALLER__)
+    quote do: Eli.Dir.show(unquote(target), unquote(filter), binding())
+  end
 end
