@@ -1,8 +1,8 @@
 # Eli
 
 An IPython-style interactive shell for Elixir, written in Elixir. No dependencies.
-<img width="1190" height="405" alt="image" src="https://github.com/user-attachments/assets/d45e7db2-f192-40fa-9e23-69406d327f25" />
 
+https://github.com/user-attachments/assets/598b3984-3570-408f-81cd-4517b9ee87c7
 
 ## What you get
 
