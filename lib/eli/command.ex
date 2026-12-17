@@ -10,9 +10,9 @@ defmodule Eli.Command do
   A trailing `;` runs code without printing the result (like IPython).
   """
 
-  alias Eli.{Evaluator, Highlighter, Results, Runner, Settings, Shell, Style, Terminal, Timeit, Width}
+  alias Eli.{Chars, Charlist, Evaluator, Highlighter, Results, Runner, Settings, Shell, Style, Terminal, Timeit, Width}
 
-  @magics ~w(cd edit exit help history load pwd quit reset run settings time timeit who whos)
+  @magics ~w(cd chars edit exit help history load pwd quit reset run settings time timeit who whos)
 
   @help """
   Eli - an IPython-style shell for Elixir
@@ -24,6 +24,8 @@ defmodule Eli.Command do
     %cd DIR (- = back) %pwd   %who   %whos   %reset   %settings   %help   %exit
     %time EXPR         run once and show how long it took
     %timeit EXPR       run many times and show the time per run
+    %chars TEXT        what a text is made of: each character, its code and script;
+                       %chars A, B compares two that look the same
     %history [N]       this session's inputs (%history -g TEXT searches all history)
     %run FILE          run a file in this session (its variables stay)
     %load FILE         put a file's code in the next prompt
@@ -56,8 +58,11 @@ defmodule Eli.Command do
   Input that starts with one space is not saved in the history.
 
   Settings are plain variables (see %settings): eli_colors, eli_color, eli_prompt,
-  eli_out_prompt, eli_history_size, eli_inspect. Put them in ~/.config/eli/init.exs
-  to keep them.
+  eli_out_prompt, eli_history_size, eli_inspect, eli_plain_symbols. Put them in
+  ~/.config/eli/init.exs to keep them.
+
+  Symbols typed with another keyboard, like f（１，２） or x ＝ ٣, become the plain ones
+  when you press Enter. Text in quotes is never changed.
   """
 
   # What IEx helpers such as h/1 return to say "there is nothing to print".
@@ -177,7 +182,31 @@ defmodule Eli.Command do
         do: ["\n", Evaluator.inspect_value(value, st, cols)],
         else: inline
 
-    IO.puts([Style.paint(prompt, st.ansi[:prompt_out]), text])
+    IO.puts([Style.paint(prompt, st.ansi[:prompt_out]), text, charlist_text(value, inline, cols - pw, st)])
+  end
+
+  # [26085, 26412]  (text: "日本") - on a line of its own if it doesn't fit.
+  defp charlist_text(value, shown, room, st) do
+    found = if Keyword.get(st.inspect, :charlists, :infer) == :infer, do: Charlist.texts(value)
+
+    case found do
+      nil ->
+        ""
+
+      {:self, text} ->
+        note = "(text: #{short(text)})"
+        plain = Regex.replace(~r/\e\[[0-9;]*m/, shown, "")
+        fits? = not String.contains?(plain, "\n") and Width.of(plain) + 2 + Width.of(note) <= room
+        [if(fits?, do: "  ", else: "\n"), Style.paint(note, st.ansi[:info])]
+
+      {:inside, texts} ->
+        ["\n", Style.paint("(text inside: #{Enum.map_join(texts, ", ", &short/1)})", st.ansi[:info])]
+    end
+  end
+
+  defp short(text) do
+    cut = Width.truncate(text, 60)
+    if cut == text, do: inspect(text), else: inspect(cut) <> "..."
   end
 
   # Prints what went wrong in a `Runner.run/1` outcome.
@@ -316,6 +345,28 @@ defmodule Eli.Command do
       {:ok, {:ok, result}} -> info(Timeit.report(result), st)
       {:ok, {:error, message}} -> print_error(message, st)
       failure -> report(failure, st)
+    end
+
+    {:cont, s}
+  end
+
+  # %chars "a", "b" - the arguments are a list; without any, the last result.
+  defp magic("chars", arg, n, s, st) do
+    code = if arg == "", do: "[v()]", else: "[" <> arg <> "\n]"
+
+    case Runner.run(fn -> Evaluator.eval(code, s.binding, s.env, file: "In[#{n}]") end) do
+      {:ok, {:ok, values, _, _}} ->
+        case Chars.report(values, st.ansi, Terminal.columns()) do
+          {:ok, report} ->
+            IO.write(report)
+
+          :error ->
+            why = if arg == "", do: "the last result is not text; ", else: ""
+            print_error("%chars: #{why}give it one or more strings, charlists, atoms or code points", st)
+        end
+
+      failure ->
+        report(failure, st)
     end
 
     {:cont, s}

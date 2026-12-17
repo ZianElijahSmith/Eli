@@ -22,7 +22,8 @@ defmodule Eli.Evaluator do
   or `:error` (a real syntax error - submit it and let the evaluator report it).
   """
   def status(code) do
-    case Code.string_to_quoted(code) do
+    # the evaluator parses the code again and shows its warnings then
+    case Code.string_to_quoted(code, emit_warnings: false) do
       {:ok, _} -> :complete
       {:error, {_, _, ""}} -> :incomplete
       {:error, _} -> :error

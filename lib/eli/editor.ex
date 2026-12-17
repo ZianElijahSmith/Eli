@@ -36,6 +36,8 @@ defmodule Eli.Editor do
     * `:theme`       - compiled colours (`Eli.Style.compile/1`)
     * `:color?`      - highlight and colour the input
     * `:incomplete?` - `fn text -> boolean` (should Enter add a line?)
+    * `:plain`       - `fn text -> text` applied when Enter is pressed (optional, see
+                       `Eli.Plain`); the result is what is shown, run and kept
     * `:binding`, `:env` - the session, for completion
     * `:io`          - the `Eli.TTYIO` server (optional): background output is
                        printed above the input
@@ -46,7 +48,7 @@ defmodule Eli.Editor do
   or the terminal went away).
   """
   def read(ctx) do
-    ctx = Map.merge(%{binding: [], env: nil, io: nil, on_message: fn _ -> nil end}, ctx)
+    ctx = Map.merge(%{binding: [], env: nil, io: nil, plain: & &1, on_message: fn _ -> nil end}, ctx)
     {rows, cols} = Terminal.size()
 
     # If the previous output did not end in a newline, start the prompt on a fresh
@@ -189,11 +191,11 @@ defmodule Eli.Editor do
   defp handle({:paste, text}, st, _ctx), do: {:cont, edit(st, &Buffer.insert(&1, text))}
 
   defp handle(:enter, st, ctx) do
-    text = Buffer.text(st.buf)
+    text = ctx.plain.(Buffer.text(st.buf))
 
     if text != "" and ctx.incomplete?.(text),
       do: {:cont, edit(st, &Buffer.newline/1)},
-      else: {:done, {:submit, text}, st}
+      else: {:done, {:submit, text}, %{st | buf: Buffer.new(text)}}
   end
 
   defp handle(:newline, st, _ctx), do: {:cont, edit(st, &Buffer.newline/1)}

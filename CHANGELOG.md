@@ -15,6 +15,17 @@ New
   what a value is (type, keys or fields, protocols) and the functions that work
   on it; `dir()` lists variables, settings and helpers. `dir Enum, "sort"` (or a
   regex) keeps only matching names.
+* Symbols typed with another keyboard or input method (`（ ） ＝ ， 、 “ ” ، ١٢`, no-break
+  and zero-width spaces) become the plain ones Elixir reads when Enter is pressed. Text
+  in quotes and code that is valid already are never changed. `eli_plain_symbols = false`
+  turns it off.
+* The text of charlists beyond ASCII is shown: `[26085, 26412]  (text: "日本")`.
+* `%chars` explains a text character by character (code points, bytes, script) and points
+  out lookalike letters, separately stored accents and invisible characters;
+  `%chars A, B` compares two texts.
+
+Fixed
+* Warnings about the syntax of an input were printed twice.
 
 ## 0.2.0
 

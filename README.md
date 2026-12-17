@@ -21,6 +21,7 @@ An IPython-style interactive shell for Elixir, written in Elixir. No dependencie
 | ` code` (leading space) | not saved in the history, like bash's `ignorespace` |
 | `obj?` | `h Enum.map`: all of the IEx helpers (`h i t b exports c r flush ...`) are imported |
 | `dir(obj)`, `dir()` | `dir Enum`, `dir Enum.map`, `dir x`, `dir()`: see [Looking around with dir](#looking-around-with-dir) |
+| (not in IPython) | `String.length（“日本語”）` runs, `~c"日本"` shows its text, `%chars` explains a text: see [Other languages](#other-languages) |
 | KeyboardInterrupt | Ctrl-C stops a running evaluation and keeps your variables |
 | `input()` | `IO.gets/1`, `IO.read/1`, `:io.read/1` work; `:io.columns/0` knows the terminal width |
 
@@ -85,8 +86,8 @@ The launcher compiles Eli on first use and again <strong>whenever the sources ch
 <br><br>
 This makes it VERY convenient and easy to update whenever sources change.
 <br><br>
-Run the tests with `mix test` (and optionally `python3 test/pty/smoke.py` and
-`python3 test/pty/features.py`, which drive a real pseudo-terminal and need
+Run the tests with `mix test` (and optionally `python3 test/pty/smoke.py`,
+`python3 test/pty/features.py` and `python3 test/pty/languages.py`, which drive a real pseudo-terminal and need
 `pip install pyte`).
 
 ## Using libraries
@@ -113,6 +114,7 @@ the next prompt. To keep them, put the same lines in `~/.config/eli/init.exs`
 | `eli_out_prompt` | result prompt | `"Out[{n}]: "` |
 | `eli_history_size` | entries kept in memory and on disk | `5000` |
 | `eli_inspect` | options for `inspect/2` when printing results | `[pretty: true, limit: 50]` |
+| `eli_plain_symbols` | `false` leaves symbols such as `（` and `＝` as you typed them | `true` |
 
 ```elixir
 eli_colors = %{eli_colors | keyword: :red, string: 208}      # change two classes
@@ -158,6 +160,7 @@ shows the current values and reports invalid entries.
 | `%cd DIR`, `%cd -`, `%pwd` | change the session's directory (`-`: the previous one) / show it |
 | `%time EXPR` | run once, then show the wall time |
 | `%timeit EXPR` | run many times: `932 ns ± 92.2 ns per loop (mean ± std. dev. of 6 runs, 500,000 loops each)` |
+| `%chars TEXT`, `%chars A, B` | what a text is made of / why two texts that look the same are not equal; alone: the last result |
 | `%who`, `%whos` | your variables / a table with their types and values |
 | `%reset` | forget variables and results, start a new evaluator process (settings are kept) |
 | `%history`, `%history N`, `%history -g TEXT` | this session's inputs / the last N / search the whole saved history |
@@ -227,6 +230,57 @@ Enumerable  Enum and Stream functions work on it (as {key, value} pairs): dir En
 
 `dir` prints in the session's colours and fits the terminal width. `h` then
 gives the full documentation and examples for anything it lists.
+
+## Other languages
+
+Elixir itself handles text and names in any language (`名前 = "太郎"` works). Eli
+helps with typing and reading them.
+
+**Symbols from other keyboards.** Chinese, Japanese and Arabic keyboards and input
+methods type their own brackets, commas, quotes and digits, which Elixir rejects. When
+you press Enter, Eli replaces them with the plain ones. The line on the screen and in
+the history is then ordinary Elixir:
+
+| you type | Eli runs |
+|---|---|
+| `String.length（“日本語”）` | `String.length("日本語")` |
+| `［1、2，3］ ｜＞ hd` | `[1,2,3] \|> hd` |
+| `x ＝ ١٢ ＋ ٣` | `x = 12 + 3` |
+
+It also removes the invisible characters that come along when code is copied from a web
+page. Text inside quotes, sigils and comments is never changed, nor is code that is
+valid already, nor files (`%run`, `%load`). `eli_plain_symbols = false` turns it off.
+
+**Text in charlists.** Elixir prints a charlist with characters beyond ASCII as numbers;
+Eli adds the text, also for charlists inside a result:
+
+```
+In [1]: ~c"日本"
+Out[1]: [26085, 26412]  (text: "日本")
+```
+
+A list of numbers can't say whether it is text, so this is a guess: it appears when the
+numbers read as writing in one script. `eli_inspect = [charlists: :as_lists]` turns it off.
+
+**`%chars`** shows what can't be seen in a text: letters of another alphabet that look
+alike, accents stored separately, invisible characters.
+
+```
+In [2]: %chars "pаy", "pay"
+"pаy"  3 characters, 3 code points, 4 bytes
+  #  char  code point  bytes  what it is
+  1  p     U+0070      70     Latin letter
+  2  а     U+0430      D0 B0  Cyrillic letter
+  3  y     U+0079      79     Latin letter
+  ! а (U+0430) is a Cyrillic letter. It looks like the Latin a but is not equal to it.
+...
+Compared
+  They look the same but are not equal (==). First difference, character 2: а U+0430
+  (Cyrillic letter) and a U+0061 (Latin letter).
+```
+
+Right-to-left text (Arabic, Hebrew) is drawn by the terminal. On lines that mix it with
+code, some terminals show the parts in a different order; what runs is not affected.
 
 ## Shell commands
 

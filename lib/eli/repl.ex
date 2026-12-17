@@ -1,7 +1,7 @@
 defmodule Eli.Repl do
   @moduledoc false
 
-  alias Eli.{Command, Editor, Evaluator, History, Input, Runner, Settings, Style, Terminal, TTYIO, Width}
+  alias Eli.{Command, Editor, Evaluator, History, Input, Plain, Runner, Settings, Style, Terminal, TTYIO, Width}
 
   def run do
     setup_vm()
@@ -109,6 +109,7 @@ defmodule Eli.Repl do
       theme: st.ansi,
       color?: st.color?,
       incomplete?: &Command.incomplete?/1,
+      plain: if(st.plain_symbols?, do: &Plain.code/1, else: & &1),
       binding: s.binding,
       env: s.env,
       io: Process.get(:eli_ttyio),
