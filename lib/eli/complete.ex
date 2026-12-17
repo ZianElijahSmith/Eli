@@ -18,7 +18,7 @@ defmodule Eli.Complete do
   alias Eli.{Command, Highlighter}
 
   @path_magics ~w(cd run load edit)
-  @code_magics ~w(time timeit)
+  @code_magics ~w(chars time timeit)
 
   @typedoc "`{completion, label}`: `completion` starts with the hint, `label` is what the list shows."
   @type candidate :: {String.t(), String.t()}

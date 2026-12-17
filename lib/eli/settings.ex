@@ -9,6 +9,7 @@ defmodule Eli.Settings do
     * `eli_out_prompt`   - result prompt, `{n}` is the input number
     * `eli_history_size` - number of history entries kept
     * `eli_inspect`      - options passed to `inspect/2` when printing results
+    * `eli_plain_symbols` - `false` leaves symbols such as `（` and `＝` as typed (see `Eli.Plain`)
   """
 
   alias Eli.Style
@@ -21,7 +22,8 @@ defmodule Eli.Settings do
       eli_prompt: "In [{n}]: ",
       eli_out_prompt: "Out[{n}]: ",
       eli_history_size: 5000,
-      eli_inspect: [pretty: true, limit: 50]
+      eli_inspect: [pretty: true, limit: 50],
+      eli_plain_symbols: true
     ]
   end
 
@@ -38,7 +40,8 @@ defmodule Eli.Settings do
       prompt: string(Map.get(b, :eli_prompt), "In [{n}]: "),
       out_prompt: string(Map.get(b, :eli_out_prompt), "Out[{n}]: "),
       history_size: pos_int(Map.get(b, :eli_history_size), 5000),
-      inspect: kw(Map.get(b, :eli_inspect), pretty: true, limit: 50)
+      inspect: kw(Map.get(b, :eli_inspect), pretty: true, limit: 50),
+      plain_symbols?: Map.get(b, :eli_plain_symbols, true) != false
     }
   end
 
