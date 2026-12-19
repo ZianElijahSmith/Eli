@@ -3,6 +3,11 @@
 ## Unreleased
 
 New
+* Android (Termux): `install/termux.sh` installs Elixir and Eli in one step and
+  updates Eli when run again. Where Termux cannot start Erlang's `#!/system/bin/sh`
+  scripts (e.g. the Google Play build), it points them at Termux's `sh` and keeps
+  them fixed after upgrades. The launcher sets `MIX_OS_CONCURRENCY_LOCK=0` on
+  Android, where apps cannot make the hard links Mix uses for its build lock.
 * Windows support: `bin\eli.cmd` launcher; raw console input through the VM's own
   terminal driver (OTP 26+); `!commands` run in `cmd.exe` (or `ELI_SHELL`) with
   live output and Ctrl-C; resizes noticed by polling; Tab completion of

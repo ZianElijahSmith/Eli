@@ -27,6 +27,13 @@ command -v elixir >/dev/null 2>&1 || {
   exit 127
 }
 
+# Android does not let apps make hard links, which Mix uses to lock a build.
+# (`uname -o` prints "Android" in Termux; elsewhere it differs or is unsupported.)
+if [ -z "${MIX_OS_CONCURRENCY_LOCK+x}" ] && [ "$(uname -o 2>/dev/null)" = Android ]; then
+  MIX_OS_CONCURRENCY_LOCK=0
+  export MIX_OS_CONCURRENCY_LOCK
+fi
+
 if [ ! -f "$stamp" ] || [ -n "$(find "$root/lib" "$root/mix.exs" -newer "$stamp" 2>/dev/null | head -n 1)" ]; then
   echo "eli: building..." >&2
   (cd "$root" && MIX_ENV=prod mix compile >&2) || exit 1
