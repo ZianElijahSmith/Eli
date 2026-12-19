@@ -49,6 +49,28 @@ ln -s ~/src/eli/bin/eli ~/.local/bin/eli             # any directory on your PAT
 eli
 ```
 
+### Android (Termux)
+
+One script installs Elixir, Erlang and git with `pkg`, gets Eli and builds it.
+Running it again updates Eli.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ZianElijahSmith/Eli/main/install/termux.sh -o eli-termux.sh
+bash eli-termux.sh
+eli
+```
+
+It also handles two Android quirks:
+
+* Some Termux builds (the Google Play one, for example) cannot run scripts whose
+  first line is `#!/system/bin/sh`, and Erlang's launcher scripts have that line,
+  so `erl` and `elixir` fail with `unable to open file "/system/bin/sh"`. If that
+  happens, the script points them at Termux's own `sh` and adds a `pkg` hook that
+  fixes them again after every Erlang upgrade.
+* Android does not let apps make hard links, which Mix uses to lock a build. The
+  `eli` launcher sets `MIX_OS_CONCURRENCY_LOCK=0` on Android by itself; to use
+  `mix` directly, add `export MIX_OS_CONCURRENCY_LOCK=0` to `~/.bashrc`.
+
 ### Windows
 
 Needs Elixir 1.15+ with Erlang/OTP 26+ (the official Windows installers are fine)
